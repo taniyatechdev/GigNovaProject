@@ -1,7 +1,4 @@
-/* Generated from the actual GigNova page styles.
-   Dark-mode overrides only; original light styles remain untouched.
-   Source files: existing GigNova CSS files
-*/
+
 
 :root[data-theme="dark"] .reviews-page { background: #1b2820; }
 :root[data-theme="dark"] .reviews-header > p { color: #a8d4b3; }
