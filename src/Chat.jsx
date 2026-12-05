@@ -52,6 +52,7 @@ function Chat({
   proposal,
   projectId,
   onBack,
+  onOpenPayments,
 }) {
   const {
     projects = [],
@@ -59,6 +60,7 @@ function Chat({
     submitWork,
     approveWork,
     requestChanges,
+    getPaymentQuote,
   } = useGigNova();
 
   const bottomRef = useRef(null);
@@ -222,6 +224,13 @@ function Chat({
     project?.paymentType ||
     gig?.paymentType ||
     "fixed";
+
+  // This quote is calculated by GigNovaContext using the approved
+  // submission timestamp, project deadline, and payment due date.
+  const paymentQuote =
+    project && typeof getPaymentQuote === "function"
+      ? getPaymentQuote(project.id)
+      : null;
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({
@@ -421,6 +430,11 @@ function Chat({
     try {
       await approveWork(latestSubmission.id);
       setFeedback("");
+
+      // Once the client approves the work, continue to the Payment Center.
+      if (typeof onOpenPayments === "function") {
+        onOpenPayments(project.id);
+      }
     } catch (err) {
       setError(
         err.message || "Unable to approve work."
@@ -788,10 +802,67 @@ function Chat({
                   )}
 
                 {status === "approved" && (
-                  <p style={{ color: "#267044" }}>
-                    ✓ Work Approved — Payment can
-                    now be processed.
-                  </p>
+                  <div className="gn-approved-payment-summary">
+                    <p style={{ color: "#267044", fontWeight: 600 }}>
+                      ✓ Work Approved — Payment can now be processed.
+                    </p>
+
+                    {isClient && paymentQuote && (
+                      <div
+                        style={{
+                          background: "#f7faf5",
+                          border: "1px solid #d8e7d0",
+                          borderRadius: 10,
+                          padding: 12,
+                          marginTop: 10,
+                        }}
+                      >
+                        <p><strong>Payment summary</strong></p>
+                        <p>Project amount: {paymentQuote.currency} {paymentQuote.base.toFixed(2)}</p>
+                        {paymentQuote.submissionDaysLate > 0 && (
+                          <p>
+                            Freelancer late-submission penalty ({paymentQuote.submissionDaysLate} day(s)):
+                            {" "}{paymentQuote.currency} {paymentQuote.submissionPenalty.toFixed(2)}
+                          </p>
+                        )}
+                        <p>
+                          Freelancer payout: {paymentQuote.currency} {paymentQuote.freelancerPayout.toFixed(2)}
+                        </p>
+                        {paymentQuote.paymentDaysLate > 0 && (
+                          <p>
+                            Client late-payment fee ({paymentQuote.paymentDaysLate} day(s)):
+                            {" "}{paymentQuote.currency} {paymentQuote.lateFee.toFixed(2)}
+                          </p>
+                        )}
+                        <p><strong>Total client payment: {paymentQuote.currency} {paymentQuote.total.toFixed(2)}</strong></p>
+                        {paymentQuote.dueAt && (
+                          <small>Payment due: {formatDate(paymentQuote.dueAt)}</small>
+                        )}
+                      </div>
+                    )}
+
+                    {isClient && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (typeof onOpenPayments === "function") {
+                            onOpenPayments(project?.id);
+                          }
+                        }}
+                        style={{
+                          marginTop: 10,
+                          padding: "11px 16px",
+                          background: "#28583e",
+                          color: "#fff",
+                          border: "none",
+                          borderRadius: 8,
+                          cursor: "pointer",
+                        }}
+                      >
+                        Go to Payment Center
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             );

@@ -137,6 +137,12 @@ export default function PaymentCenter() {
         amount,
         base: Number(quote.base || 0),
         lateFee: Number(quote.lateFee || 0),
+        paymentDaysLate: Number(quote.paymentDaysLate ?? quote.daysLate ?? 0),
+        submissionPenalty: Number(quote.submissionPenalty || 0),
+        submissionDaysLate: Number(quote.submissionDaysLate || 0),
+        freelancerPayout: Number(quote.freelancerPayout ?? quote.base ?? 0),
+        projectDeadline: quote.projectDeadline || selectedProject.deadline || null,
+        submittedAt: quote.submittedAt || null,
         currency: selectedCurrency,
         method,
         demoBank: method === "netbanking" ? demoBank : null,
@@ -180,8 +186,10 @@ export default function PaymentCenter() {
     addRow("Method", String(transaction.method || "").toUpperCase());
     addRow("Currency", code);
     addRow("Project Amount", money(transaction.base, code));
-    addRow("Late Fee", money(transaction.lateFee, code));
-    addRow("Total Amount", money(transaction.amount, code));
+    addRow("Client Late-Payment Fee", money(transaction.lateFee, code));
+    addRow("Freelancer Late-Submission Penalty", money(transaction.submissionPenalty, code));
+    addRow("Freelancer Net Payout", money(transaction.freelancerPayout ?? transaction.base, code));
+    addRow("Total Amount Paid by Client", money(transaction.amount, code));
     addRow("Date", formatDate(transaction.createdAt));
     addRow("Status", "DEMO SUCCESS");
     const notice = doc.createElement("p"); notice.className = "notice";
@@ -261,11 +269,51 @@ export default function PaymentCenter() {
                 <div><span>Currency</span><strong>{selectedCurrency}</strong></div>
               </div>
               <div className="gn-payment-summary">
-                <div><span>Project Amount</span><strong>{money(quote?.base, selectedCurrency)}</strong></div>
-                <div><span>Late Fee</span><strong>{money(quote?.lateFee, selectedCurrency)}</strong></div>
-                <div className="gn-payment-total">
-                  <span>Total Payable</span><strong>{money(quote?.total, selectedCurrency)}</strong>
+                <div>
+                  <span>Project Amount</span>
+                  <strong>{money(quote?.base, selectedCurrency)}</strong>
                 </div>
+                <div>
+                  <span>Client Late-Payment Fee</span>
+                  <strong>{money(quote?.lateFee, selectedCurrency)}</strong>
+                </div>
+                <div className="gn-payment-total">
+                  <span>Total Payable by Client</span>
+                  <strong>{money(quote?.total, selectedCurrency)}</strong>
+                </div>
+              </div>
+
+              <div className="gn-payment-summary gn-freelancer-payout-summary">
+                <h3>Freelancer Payout Breakdown</h3>
+                <div>
+                  <span>Project Amount</span>
+                  <strong>{money(quote?.base, selectedCurrency)}</strong>
+                </div>
+                <div>
+                  <span>Late-Submission Penalty</span>
+                  <strong>
+                    − {money(quote?.submissionPenalty || 0, selectedCurrency)}
+                  </strong>
+                </div>
+                <div className="gn-payment-total">
+                  <span>Freelancer Net Payout</span>
+                  <strong>
+                    {money(quote?.freelancerPayout ?? quote?.base, selectedCurrency)}
+                  </strong>
+                </div>
+                {Number(quote?.submissionDaysLate || 0) > 0 && (
+                  <p className="gn-payment-muted">
+                    Submission was {quote.submissionDaysLate} day(s) late.
+                  </p>
+                )}
+                {Number(quote?.paymentDaysLate ?? quote?.daysLate ?? 0) > 0 && (
+                  <p className="gn-payment-muted">
+                    Client payment is {quote.paymentDaysLate ?? quote.daysLate} day(s) late.
+                  </p>
+                )}
+                <p className="gn-payment-muted">
+                  The freelancer penalty is deducted from the freelancer payout; it does not increase the client's payable amount.
+                </p>
               </div>
               {existingPayment ? (
                 <div className="gn-payment-success">
@@ -275,7 +323,9 @@ export default function PaymentCenter() {
                   <div className="gn-transaction-details">
                     <div><span>Transaction ID</span><strong>{existingPayment.transactionId}</strong></div>
                     <div><span>Method</span><strong>{String(existingPayment.method || "").toUpperCase()}</strong></div>
-                    <div><span>Amount</span><strong>{money(existingPayment.amount, currencyOf(existingPayment))}</strong></div>
+                    <div><span>Amount Paid by Client</span><strong>{money(existingPayment.amount, currencyOf(existingPayment))}</strong></div>
+                    <div><span>Freelancer Late Penalty</span><strong>{money(existingPayment.submissionPenalty || 0, currencyOf(existingPayment))}</strong></div>
+                    <div><span>Freelancer Net Payout</span><strong>{money(existingPayment.freelancerPayout ?? existingPayment.base, currencyOf(existingPayment))}</strong></div>
                     <div><span>Date</span><strong>{formatDate(existingPayment.createdAt)}</strong></div>
                   </div>
                   <button type="button" className="gn-payment-secondary" onClick={() => printReceipt(existingPayment)}>

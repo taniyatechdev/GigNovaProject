@@ -60,6 +60,52 @@ const amountOf = (value) => {
   return Number.isFinite(n) && n > 0 ? n : 0;
 };
 
+// Demo payment rules. These rates should be agreed by both parties
+// before a project starts. They are illustrative, not real gateway fees.
+const FREELANCER_LATE_RATE_PER_DAY = 0.02; // 2% per late day
+const FREELANCER_PENALTY_CAP = 0.20; // maximum 20% deduction
+const CLIENT_LATE_RATE_PER_DAY = 0.001; // 0.1% per late day
+const CLIENT_LATE_FEE_CAP = 0.05; // maximum 5% late fee
+const DAY_IN_MS = 24 * 60 * 60 * 1000;
+
+// A date-only deadline (YYYY-MM-DD) means the end of that local day.
+// Submitting after midnight on the following day counts as one late day.
+const getSubmissionLateDays = (deadline, submittedAt) => {
+  if (!deadline || !submittedAt) return 0;
+
+  const [year, month, day] = String(deadline)
+    .slice(0, 10)
+    .split("-")
+    .map(Number);
+
+  if (![year, month, day].every(Number.isFinite)) return 0;
+
+  const deadlineExclusive = new Date(
+    year,
+    month - 1,
+    day + 1,
+    0,
+    0,
+    0,
+    0
+  ).getTime();
+  const submittedTime = new Date(submittedAt).getTime();
+
+  if (!Number.isFinite(submittedTime) || submittedTime < deadlineExclusive) {
+    return 0;
+  }
+
+  return Math.floor((submittedTime - deadlineExclusive) / DAY_IN_MS) + 1;
+};
+
+// If payment is past its due timestamp, any started late day counts as one.
+const getPaymentLateDays = (dueAt, now = Date.now()) => {
+  if (!dueAt) return 0;
+  const dueTime = new Date(dueAt).getTime();
+  if (!Number.isFinite(dueTime) || now <= dueTime) return 0;
+  return Math.ceil((now - dueTime) / DAY_IN_MS);
+};
+
 const isClientFor = (project, user) =>
   !!user &&
   (
@@ -1320,94 +1366,82 @@ export function GigNovaProvider({ children }) {
   );
 
   // PAYMENT QUOTE
+  // Calculates the client's payable amount and the freelancer's net payout.
   const getPaymentQuote = useCallback(
     (projectId) => {
-      const project =
-        projects.find(
+      const project = projects.find((x) => sameId(x.id, projectId));
+
+      if (!project) return null;
+
+      // Use the newest approved submission so revisions do not select an older one.
+      const latestApproved = submissions
+        .filter(
           (x) =>
-            sameId(
-              x.id,
-              projectId
-            )
-        );
+            sameId(x.projectId, project.id) &&
+            x.status === "approved"
+        )
+        .sort(
+          (a, b) =>
+            new Date(b.reviewedAt || b.createdAt || 0).getTime() -
+            new Date(a.reviewedAt || a.createdAt || 0).getTime()
+        )[0];
 
-      if (!project) {
-        return null;
-      }
-
-      const latestApproved =
-        submissions.find(
-          (x) =>
-            sameId(
-              x.projectId,
-              project.id
-            ) &&
-            x.status ===
-              "approved"
-        );
-
-      const rate =
-        amountOf(
-          project.budget
-        );
-
+      const rate = amountOf(project.budgetAmount ?? project.budget);
+      const hours = Number(latestApproved?.hours || 0);
       const base =
-        project.paymentType ===
-        "hourly"
-          ? rate *
-            Number(
-              latestApproved?.hours ||
-                0
-            )
+        project.paymentType === "hourly"
+          ? rate * (Number.isFinite(hours) && hours > 0 ? hours : 0)
           : rate;
 
-      const due =
-        project.paymentDueAt
-          ? new Date(
-              project.paymentDueAt
-            )
-          : null;
+      // Freelancer penalty is based on the actual submission timestamp,
+      // not the date on which the client reviews or approves the work.
+      const submissionDaysLate = getSubmissionLateDays(
+        project.deadline,
+        latestApproved?.createdAt
+      );
 
-      const daysLate =
-        due &&
-        Date.now() >
-          due.getTime()
-          ? Math.floor(
-              (
-                Date.now() -
-                due.getTime()
-              ) /
-                86400000
-            )
-          : 0;
+      const submissionPenalty =
+        Math.round(
+          Math.min(
+            base * FREELANCER_PENALTY_CAP,
+            base * FREELANCER_LATE_RATE_PER_DAY * submissionDaysLate
+          ) * 100
+        ) / 100;
 
-      // Demo late fee only.
+      const freelancerPayout = Math.max(
+        0,
+        Math.round((base - submissionPenalty) * 100) / 100
+      );
+
+      // Client late fee starts after the payment due timestamp, which is
+      // created when the client approves the work.
+      const paymentDaysLate = getPaymentLateDays(project.paymentDueAt);
       const lateFee =
         Math.round(
           Math.min(
-            base * 0.05,
-            base *
-              0.001 *
-              daysLate
+            base * CLIENT_LATE_FEE_CAP,
+            base * CLIENT_LATE_RATE_PER_DAY * paymentDaysLate
           ) * 100
         ) / 100;
+
+      const total = Math.round((base + lateFee) * 100) / 100;
 
       return {
         base,
         lateFee,
+        daysLate: paymentDaysLate,
+        paymentDaysLate,
+        submissionPenalty,
+        submissionDaysLate,
+        freelancerPayout,
         currency: project.currency || project.budgetCurrency || "INR",
-        total:
-          base + lateFee,
-        daysLate,
-        dueAt:
-          project.paymentDueAt ||
-          null,
+        total,
+        dueAt: project.paymentDueAt || null,
+        projectDeadline: project.deadline || null,
+        submittedAt: latestApproved?.createdAt || null,
       };
     },
-    [
-      projects,
-      submissions,
-    ]
+    [projects, submissions]
   );
 
   // DEMO CLIENT PAYMENT
@@ -1506,6 +1540,18 @@ export function GigNovaProvider({ children }) {
           quote.lateFee,
         daysLate:
           quote.daysLate,
+        paymentDaysLate:
+          quote.paymentDaysLate,
+        submissionPenalty:
+          quote.submissionPenalty,
+        submissionDaysLate:
+          quote.submissionDaysLate,
+        freelancerPayout:
+          quote.freelancerPayout,
+        projectDeadline:
+          quote.projectDeadline,
+        submittedAt:
+          quote.submittedAt,
         status: "paid",
         method,
         paidAt:

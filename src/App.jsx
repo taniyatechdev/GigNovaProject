@@ -440,6 +440,7 @@ function ProjectChatRoute({
       gig={gig}
       proposal={proposal}
       onBack={() => navigate("/projects")}
+      onOpenPayments={() => navigate("/payments")}
     />
   );
 }
