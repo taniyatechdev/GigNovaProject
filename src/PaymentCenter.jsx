@@ -1,400 +1,949 @@
-import React, { useEffect, useMemo, useState } from "react";
+
+import React, { useEffect, useMemo, useState, useCallback } from "react";
 import { useGigNova } from "./context/GigNovaContext";
 import "./PaymentCenter.css";
 
-const API_URL = "https://jsonplaceholder.typicode.com/posts";
-const STORAGE_KEY = "gignovaMockApiPayments";
-const same = (a, b) => a != null && b != null && String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
-const currencyOf = (item) => {
-  const code = item?.currency || item?.bidCurrency || item?.budgetCurrency;
-  if (code === "USD" || code === "INR") return code;
-  return String(item?.budget || "").includes("$") ? "USD" : "INR";
+const API_BASE = (
+  import.meta.env.VITE_API_BASE_URL || "http://localhost:5000"
+).replace(/\/$/, "");
+
+const PAYMENT_METHODS = [
+  { value: "upi_demo", label: "UPI Demo", icon: "📱" },
+  { value: "card_demo", label: "Card Demo", icon: "💳" },
+  { value: "netbanking_demo", label: "Net Banking Demo", icon: "🏦" },
+  { value: "wallet_demo", label: "Wallet Demo", icon: "👛" },
+];
+
+const same = (a, b) =>
+  a != null &&
+  b != null &&
+  String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+
+const currencyOf = (item = {}) => {
+  const code = String(
+    item.currency || item.bidCurrency || item.budgetCurrency || "INR"
+  ).toUpperCase();
+
+  return code === "USD" ? "USD" : "INR";
 };
-const money = (value, currency = "INR") => {
-  if (value == null || value === "") return "Not specified";
-  const n = Number(value);
-  if (!Number.isFinite(n)) return "Not specified";
-  const code = currency === "USD" ? "USD" : "INR";
-  return new Intl.NumberFormat(code === "USD" ? "en-US" : "en-IN", {
-    style: "currency", currency: code, maximumFractionDigits: 2,
-  }).format(n);
-};
+
+const money = (value, currency = "INR") =>
+  new Intl.NumberFormat(currency === "USD" ? "en-US" : "en-IN", {
+    style: "currency",
+    currency,
+    maximumFractionDigits: 2,
+  }).format(Number(value) || 0);
+
 const formatDate = (value) => {
   if (!value) return "—";
+
   const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "—" : date.toLocaleString("en-IN");
+
+  return Number.isNaN(date.getTime())
+    ? "—"
+    : date.toLocaleString("en-IN");
 };
-const loadHistory = () => {
-  try {
-    const data = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
-    return Array.isArray(data) ? data : [];
-  } catch { return []; }
+
+const methodLabel = (method) => {
+  const found = PAYMENT_METHODS.find(
+    (item) => item.value === String(method || "").toLowerCase()
+  );
+
+  return found?.label || String(method || "Mock").toUpperCase();
 };
-const makeTransactionId = () => {
-  if (typeof crypto !== "undefined" && crypto.randomUUID) {
-    return `GN-DEMO-${crypto.randomUUID().slice(0, 12)}`;
-  }
-  return `GN-DEMO-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+const statusLabel = (status) => {
+  const labels = {
+    paid: "SUCCESSFUL",
+    failed: "FAILED",
+    pending: "PENDING",
+  };
+
+  return labels[String(status || "").toLowerCase()] || "UNKNOWN";
 };
-// Format-only check. Never use real UPI credentials in this demo.
-const isValidDemoUpi = (value) => /^[a-zA-Z0-9._-]{2,}@[a-zA-Z]{2,}$/.test(value);
 
 export default function PaymentCenter() {
-  const { user, projects = [], getPaymentQuote } = useGigNova();
+  const {
+    user,
+    projects = [],
+    payments = [],
+    getPaymentQuote,
+  } = useGigNova();
+
   const [selectedId, setSelectedId] = useState(null);
-  const [method, setMethod] = useState("upi");
-  const [upiId, setUpiId] = useState("");
-  const [demoBank, setDemoBank] = useState("SBI");
-  const [transactions, setTransactions] = useState(loadHistory);
+  const [transactions, setTransactions] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [apiResult, setApiResult] = useState(null);
   const [search, setSearch] = useState("");
+  const [pendingOrder, setPendingOrder] = useState(null);
+  const [successMessage, setSuccessMessage] = useState("");
+  const [selectedMethod, setSelectedMethod] = useState("upi_demo");
 
-  useEffect(() => {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(transactions)); }
-    catch { setError("Unable to save demo payment history."); }
-  }, [transactions]);
+  const clientKey = String(
+    user?.email || user?.id || ""
+  ).trim().toLowerCase();
 
   const clientProjects = useMemo(() => {
     if (!user) return [];
-    return projects.filter((project) =>
-      (same(project.clientId, user.id) || same(project.clientId, user.email) ||
-        (project.clientEmail != null && same(project.clientEmail, user.email))) &&
-      project.status === "completed"
+
+    return projects.filter(
+      (project) =>
+        (
+          same(project.clientId, user.id) ||
+          same(project.clientId, user.email) ||
+          same(project.clientEmail, user.email)
+        ) &&
+        project.status === "completed"
     );
   }, [projects, user]);
 
-  const selectedProject = clientProjects.find((p) => same(p.id, selectedId)) || clientProjects[0] || null;
-  const quote = selectedProject ? getPaymentQuote?.(selectedProject.id) : null;
-  const selectedCurrency = currencyOf(selectedProject);
-  const clientKey = String(user?.email || user?.id || "").trim().toLowerCase();
+  const selectedProject =
+    clientProjects.find((project) =>
+      same(project.id, selectedId)
+    ) ||
+    clientProjects[0] ||
+    null;
 
-  const myTransactions = useMemo(() => transactions.filter((item) =>
-    same(item.clientKey, clientKey) && clientProjects.some((project) => same(project.id, item.projectId))
-  ), [transactions, clientKey, clientProjects]);
+  const quote = selectedProject
+    ? getPaymentQuote?.(selectedProject.id)
+    : null;
 
-  const existingPayment = selectedProject ? myTransactions.find((item) =>
-    same(item.projectId, selectedProject.id) && item.status === "demo_success"
-  ) : null;
+  const selectedCurrency = currencyOf({
+    ...selectedProject,
+    currency: quote?.currency || selectedProject?.currency,
+  });
 
-  const filteredHistory = myTransactions.filter((item) =>
-    String(item.projectTitle || "").toLowerCase().includes(search.toLowerCase()) ||
-    String(item.transactionId || "").toLowerCase().includes(search.toLowerCase())
+  // LOAD TRANSACTION HISTORY
+  const refreshTransactions = useCallback(async () => {
+    if (!clientKey) return;
+
+    try {
+      const response = await fetch(
+        `${API_BASE}/api/payments?clientKey=${encodeURIComponent(clientKey)}`
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+  throw new Error(
+    data.error || "Unable to load payment history."
+  );
+}
+
+// Clear previous error after successful retry
+setError("");
+
+setTransactions(
+  Array.isArray(data.payments) ? data.payments : []
+);
+    } catch (err) {
+      setError(err.message || "Payment server is unavailable.");
+    }
+  }, [clientKey]);
+
+  useEffect(() => {
+    refreshTransactions();
+  }, [refreshTransactions]);
+
+  const myTransactions = useMemo(
+    () =>
+      transactions.filter(
+        (item) =>
+          same(item.clientKey, clientKey) &&
+          clientProjects.some((project) =>
+            same(project.id, item.projectId)
+          )
+      ),
+    [transactions, clientKey, clientProjects]
   );
 
-  const totals = myTransactions.reduce((result, item) => {
-    const currency = currencyOf(item);
-    result[currency] += Number(item.amount) || 0;
-    return result;
-  }, { INR: 0, USD: 0 });
+  const contextPayment = selectedProject
+    ? payments.find(
+        (item) =>
+          same(item.projectId, selectedProject.id) &&
+          item.status === "paid" &&
+          item.paymentProvider === "mock"
+      )
+    : null;
 
+  const existingPayment = selectedProject
+    ? (
+        myTransactions.find(
+          (item) =>
+            same(item.projectId, selectedProject.id) &&
+            item.status === "paid"
+        ) || contextPayment
+      )
+    : null;
+
+  const projectHasProcessedOrder = selectedProject
+    ? myTransactions.some(
+        (item) =>
+          same(item.projectId, selectedProject.id) &&
+          ["paid", "failed", "pending"].includes(
+            String(item.status || "").toLowerCase()
+          )
+      )
+    : false;
+
+  const filteredHistory = myTransactions.filter((item) => {
+    const searchText = search.toLowerCase();
+
+    return (
+      String(item.projectTitle || "")
+        .toLowerCase()
+        .includes(searchText) ||
+      String(
+        item.transactionId || item.razorpayPaymentId || ""
+      )
+        .toLowerCase()
+        .includes(searchText) ||
+      methodLabel(item.method).toLowerCase().includes(searchText) ||
+      String(item.status || "").toLowerCase().includes(searchText)
+    );
+  });
+
+  const totalPaid = myTransactions
+    .filter((item) => item.status === "paid")
+    .reduce(
+      (sum, item) => sum + (Number(item.amount) || 0),
+      0
+    );
+
+  const pendingCount = myTransactions.filter(
+    (item) => item.status === "pending"
+  ).length;
+
+  const failedCount = myTransactions.filter(
+    (item) => item.status === "failed"
+  ).length;
+
+  // STEP 1: CREATE PAYMENT ORDER
   const handlePayment = async () => {
     if (!selectedProject || !quote || loading) return;
-    if (existingPayment) { setError("This project already has a demo payment."); return; }
-    if (method === "upi" && !isValidDemoUpi(upiId.trim())) {
-      setError("Enter a valid fictional UPI ID, for example demo@upi."); return;
+
+    if (existingPayment) {
+      setError("A successful payment is already recorded for this project.");
+      return;
     }
+
+    if (projectHasProcessedOrder) {
+      setError(
+        "A payment transaction has already been processed for this project."
+      );
+      return;
+    }
+
+    if (pendingOrder) {
+      setError("Please complete or cancel the pending checkout first.");
+      return;
+    }
+
+    if (!PAYMENT_METHODS.some((item) => item.value === selectedMethod)) {
+      setError("Please select a valid demo payment method.");
+      return;
+    }
+
+    if (selectedCurrency !== "INR") {
+      setError("Mock payments currently support INR projects only.");
+      return;
+    }
+
     const amount = Number(quote.total);
-    if (!Number.isFinite(amount) || amount <= 0) { setError("Invalid payment amount."); return; }
+
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setError("The project payment amount is invalid.");
+      return;
+    }
 
     setLoading(true);
     setError("");
-    setApiResult(null);
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 12000);
-    try {
-      // No personal payment details are sent to JSONPlaceholder.
-      const payload = {
-        title: "GigNova Demo Payment",
-        body: JSON.stringify({
-          projectId: selectedProject.id,
-          amount,
-          currency: selectedCurrency,
-          method,
-          mode: "demo",
-          paymentOption: method === "netbanking" ? demoBank : method === "upi" ? "demo_upi" : "demo_card",
-        }),
-        userId: 1,
-      };
-      const response = await fetch(API_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/json; charset=UTF-8" },
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-      });
-      if (!response.ok) throw new Error(`API request failed: HTTP ${response.status}`);
-      const data = await response.json();
-      if (!data || data.id == null) throw new Error("Unexpected mock API response.");
+    setSuccessMessage("");
 
-      const transaction = {
-        transactionId: makeTransactionId(),
-        apiReferenceId: data.id,
+    try {
+      const orderResponse = await fetch(
+        `${API_BASE}/api/payments/create-order`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            projectId: selectedProject.id,
+            projectTitle: selectedProject.title,
+            clientKey,
+            freelancerKey: String(
+              selectedProject.freelancerEmail ||
+              selectedProject.freelancerId ||
+              ""
+            ).trim().toLowerCase(),
+            freelancerName:
+              selectedProject.freelancerName || "Freelancer",
+            amount,
+            currency: "INR",
+            method: selectedMethod,
+            quote: {
+              base: quote.base,
+              lateFee: quote.lateFee,
+              submissionPenalty: quote.submissionPenalty,
+              freelancerPayout: quote.freelancerPayout,
+              paymentDaysLate: quote.paymentDaysLate,
+              submissionDaysLate: quote.submissionDaysLate,
+              projectDeadline: quote.projectDeadline,
+              submittedAt: quote.submittedAt,
+            },
+          }),
+        }
+      );
+
+      const orderData = await orderResponse.json();
+
+      if (!orderResponse.ok) {
+        throw new Error(
+          orderData.error || "Unable to create payment order."
+        );
+      }
+
+      setPendingOrder({
+        orderId: orderData.orderId,
+        amount: orderData.amount,
+        currency: orderData.currency,
         projectId: selectedProject.id,
-        projectTitle: selectedProject.title,
-        clientKey,
-        freelancerName: selectedProject.freelancerName || "Freelancer",
-        amount,
-        base: Number(quote.base || 0),
-        lateFee: Number(quote.lateFee || 0),
-        paymentDaysLate: Number(quote.paymentDaysLate ?? quote.daysLate ?? 0),
-        submissionPenalty: Number(quote.submissionPenalty || 0),
-        submissionDaysLate: Number(quote.submissionDaysLate || 0),
-        freelancerPayout: Number(quote.freelancerPayout ?? quote.base ?? 0),
-        projectDeadline: quote.projectDeadline || selectedProject.deadline || null,
-        submittedAt: quote.submittedAt || null,
-        currency: selectedCurrency,
-        method,
-        demoBank: method === "netbanking" ? demoBank : null,
-        status: "demo_success",
-        paymentMode: "mock_api",
-        createdAt: new Date().toISOString(),
-      };
-      setTransactions((previous) => previous.some((item) =>
-        same(item.projectId, transaction.projectId) && same(item.clientKey, transaction.clientKey) &&
-        item.status === "demo_success"
-      ) ? previous : [transaction, ...previous]);
-      setApiResult({ status: response.status, id: data.id });
-      setUpiId("");
+        method: selectedMethod,
+      });
+
+      setSuccessMessage(
+        "Payment order created successfully. Choose a test result below."
+      );
     } catch (err) {
-      setError(err.name === "AbortError" ? "API request timed out. Please try again." : err.message || "Network request failed.");
-    } finally { clearTimeout(timeout); setLoading(false); }
+      setError(err.message || "Unable to create payment order.");
+    } finally {
+      setLoading(false);
+    }
   };
 
+  // STEP 2: SIMULATE PAYMENT RESULT
+  const completeMockPayment = async (outcome) => {
+    if (!pendingOrder || loading) return;
+
+    if (!["success", "failure", "pending"].includes(outcome)) {
+      setError("Invalid mock payment result.");
+      return;
+    }
+
+    setLoading(true);
+    setError("");
+    setSuccessMessage("");
+
+    try {
+      const response = await fetch(
+        `${API_BASE}/api/payments/verify`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            orderId: pendingOrder.orderId,
+            outcome,
+          }),
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          data.error || "Unable to process mock payment."
+        );
+      }
+
+      if (data.payment) {
+        setTransactions((current) => [
+          data.payment,
+          ...current.filter(
+            (item) =>
+              item.razorpayPaymentId !== data.payment.razorpayPaymentId
+          ),
+        ]);
+      }
+
+      setPendingOrder(null);
+
+await refreshTransactions();
+
+if (outcome === "success") {
+  setSuccessMessage(
+    "Payment successful! Transaction saved in MySQL."
+  );
+} else if (outcome === "failure") {
+  setError(
+    "Simulated payment failure. No money was transferred."
+  );
+} else {
+  setSuccessMessage(
+    "Payment is pending confirmation. The pending transaction has been saved in MySQL."
+  );
+}
+    } catch (err) {
+      setError(err.message || "Payment processing failed.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const cancelPendingPayment = () => {
+    if (loading) return;
+
+    setPendingOrder(null);
+    setError("");
+    setSuccessMessage("Unprocessed mock checkout cancelled.");
+  };
+
+  // PRINT RECEIPT
   const printReceipt = (transaction) => {
-    if (!transaction) return;
     const win = window.open("", "_blank", "width=850,height=700");
-    if (!win) { setError("Allow popups to print the demo receipt."); return; }
+
+    if (!win) {
+      setError("Allow popups to print the receipt.");
+      return;
+    }
+
     const doc = win.document;
-    doc.title = "GigNova Demo Receipt";
+    doc.title = "GigNova Payment Receipt";
+
     const style = doc.createElement("style");
-    style.textContent = `body{font-family:Arial,sans-serif;padding:40px;color:#263b2e}h1{color:#398b58}.row{display:flex;justify-content:space-between;gap:20px;padding:14px 0;border-bottom:1px solid #e5ece6}.row strong{overflow-wrap:anywhere;text-align:right}.notice{background:#fff3dc;padding:16px;border-radius:10px;margin-top:25px;line-height:1.6}`;
+
+    style.textContent = `
+      body {
+        font-family: Arial, sans-serif;
+        padding: 40px;
+        color: #263b2e;
+      }
+      h1 { color: #398b58; }
+      .row {
+        display: flex;
+        justify-content: space-between;
+        gap: 20px;
+        padding: 14px 0;
+        border-bottom: 1px solid #e5ece6;
+      }
+      .row strong {
+        text-align: right;
+        overflow-wrap: anywhere;
+      }
+      .notice {
+        background: #fff3dc;
+        padding: 16px;
+        border-radius: 10px;
+        margin-top: 25px;
+        line-height: 1.6;
+      }
+    `;
+
     doc.head.appendChild(style);
-    const title = doc.createElement("h1"); title.textContent = "GigNova"; doc.body.appendChild(title);
-    const subtitle = doc.createElement("h2"); subtitle.textContent = "Demo Payment Receipt"; doc.body.appendChild(subtitle);
+
+    const heading = doc.createElement("h1");
+    heading.textContent = "GigNova";
+    doc.body.appendChild(heading);
+
+    const subtitle = doc.createElement("h2");
+    subtitle.textContent = "Mock Payment Receipt";
+    doc.body.appendChild(subtitle);
+
     const addRow = (label, value) => {
-      const row = doc.createElement("div"); row.className = "row";
-      const left = doc.createElement("span"); left.textContent = label;
-      const right = doc.createElement("strong"); right.textContent = String(value ?? "—");
-      row.append(left, right); doc.body.appendChild(row);
+      const row = doc.createElement("div");
+      row.className = "row";
+
+      const left = doc.createElement("span");
+      left.textContent = label;
+
+      const right = doc.createElement("strong");
+      right.textContent = String(value ?? "—");
+
+      row.append(left, right);
+      doc.body.appendChild(row);
     };
-    const code = currencyOf(transaction);
+
+    const currency = transaction.currency || "INR";
+
     addRow("Project", transaction.projectTitle);
     addRow("Project ID", transaction.projectId);
-    addRow("Transaction ID", transaction.transactionId);
-    addRow("Mock API Reference", transaction.apiReferenceId);
-    addRow("Method", String(transaction.method || "").toUpperCase());
-    addRow("Currency", code);
-    addRow("Project Amount", money(transaction.base, code));
-    addRow("Client Late-Payment Fee", money(transaction.lateFee, code));
-    addRow("Freelancer Late-Submission Penalty", money(transaction.submissionPenalty, code));
-    addRow("Freelancer Net Payout", money(transaction.freelancerPayout ?? transaction.base, code));
-    addRow("Total Amount Paid by Client", money(transaction.amount, code));
-    addRow("Date", formatDate(transaction.createdAt));
-    addRow("Status", "DEMO SUCCESS");
-    const notice = doc.createElement("p"); notice.className = "notice";
-    notice.textContent = "Educational demo only. No real money was transferred. This document is not proof of a real payment.";
-    doc.body.appendChild(notice);
-    win.focus(); win.print();
-  };
+    addRow(
+      "Transaction ID",
+      transaction.transactionId || transaction.razorpayPaymentId
+    );
+    addRow("Order ID", transaction.razorpayOrderId || "—");
+    addRow("Payment Method", methodLabel(transaction.method));
+    addRow(
+      "Project Amount",
+      money(transaction.base ?? transaction.baseAmount, currency)
+    );
+    addRow(
+      "Client Late-Payment Fee",
+      money(transaction.lateFee, currency)
+    );
+    addRow(
+      "Freelancer Late-Submission Penalty",
+      money(transaction.submissionPenalty, currency)
+    );
+    addRow(
+      "Freelancer Net Payout",
+      money(transaction.freelancerPayout, currency)
+    );
+    addRow(
+      "Total Paid by Client",
+      money(transaction.amount, currency)
+    );
+    addRow(
+      "Payment Date",
+      formatDate(transaction.createdAt || transaction.paidAt)
+    );
+    addRow("Status", statusLabel(transaction.status));
+    addRow("Payment Provider", "GigNova Mock Gateway");
 
-  const selectProject = (id) => {
-    if (loading) return;
-    setSelectedId(id); setError(""); setApiResult(null); setUpiId("");
+    const notice = doc.createElement("p");
+    notice.className = "notice";
+    notice.textContent =
+      "This is a simulated payment transaction for the GigNova educational project. No real money was transferred.";
+
+    doc.body.appendChild(notice);
+
+    win.focus();
+    win.print();
   };
 
   return (
     <div className="gn-payment-page">
       <header className="gn-payment-heading">
         <div>
-          <span className="gn-payment-eyebrow">GIGNOVA FINANCE</span>
+          <span className="gn-payment-eyebrow">
+            GIGNOVA FINANCE
+          </span>
           <h1>Payment Center</h1>
-          <p>API-powered demo checkout and transaction history</p>
+          <p>
+            MySQL-backed Mock Payment Gateway · Payment simulation
+          </p>
         </div>
-        <span className="gn-demo-badge">DEMO MODE · NO REAL MONEY</span>
+
+        <span className="gn-demo-badge">
+          MOCK TEST MODE
+        </span>
       </header>
 
       <div className="gn-stats-grid">
         <div className="gn-stat-card">
-          <span>Approved Projects</span><h2>{clientProjects.length}</h2><small>Ready for demo checkout</small>
+          <span>Approved Projects</span>
+          <h2>{clientProjects.length}</h2>
+          <small>Ready for payment</small>
         </div>
+
         <div className="gn-stat-card">
-          <span>Demo Transactions</span><h2>{myTransactions.length}</h2><small>Mock API simulations</small>
+          <span>Transactions</span>
+          <h2>{myTransactions.length}</h2>
+          <small>Stored in MySQL</small>
         </div>
+
         <div className="gn-stat-card">
-          <span>Total Demo Amount</span>
-          <h2>{money(totals.INR, "INR")}</h2>
-          <h2>{money(totals.USD, "USD")}</h2>
-          <small>Separate currency totals · Not real earnings</small>
+          <span>Total Successful Payments</span>
+          <h2>{money(totalPaid, "INR")}</h2>
+          <small>Simulated payments only</small>
+        </div>
+
+        <div className="gn-stat-card">
+          <span>Pending Payments</span>
+          <h2>{pendingCount}</h2>
+          <small>Awaiting confirmation</small>
+        </div>
+
+        <div className="gn-stat-card">
+          <span>Failed Payments</span>
+          <h2>{failedCount}</h2>
+          <small>Simulated failures</small>
         </div>
       </div>
 
       <div className="gn-payment-layout">
         <aside className="gn-payment-panel">
           <h3>Approved Projects</h3>
+
           {clientProjects.length === 0 ? (
-            <p className="gn-payment-muted">No approved projects found.</p>
-          ) : clientProjects.map((project) => (
-            <button key={project.id} type="button"
-              className={"gn-payment-project " + (same(project.id, selectedProject?.id) ? "active" : "")}
-              onClick={() => selectProject(project.id)} disabled={loading}>
-              <strong>{project.title}</strong>
-              <small>Freelancer: {project.freelancerName || "Assigned"}</small>
-              <small>Currency: {currencyOf(project)}</small>
-              <span>{myTransactions.some((item) => same(item.projectId, project.id) && item.status === "demo_success")
-                ? "✓ Demo Payment Done" : "✓ Work Approved"}</span>
-            </button>
-          ))}
+            <p className="gn-payment-muted">
+              No approved projects found.
+            </p>
+          ) : (
+            clientProjects.map((project) => {
+              const paid = myTransactions.some(
+                (item) =>
+                  same(item.projectId, project.id) &&
+                  item.status === "paid"
+              );
+
+              return (
+                <button
+                  key={project.id}
+                  type="button"
+                  className={`gn-payment-project ${
+                    same(project.id, selectedProject?.id)
+                      ? "active"
+                      : ""
+                  }`}
+                  onClick={() => {
+                    setSelectedId(project.id);
+                    setPendingOrder(null);
+                    setError("");
+                    setSuccessMessage("");
+                  }}
+                  disabled={loading}
+                >
+                  <strong>{project.title}</strong>
+                  <small>
+                    Freelancer: {project.freelancerName || "Assigned"}
+                  </small>
+                  <small>
+                    Currency: {currencyOf(project)}
+                  </small>
+                  <span>
+                    {paid ? "✓ Payment Recorded" : "✓ Work Approved"}
+                  </span>
+                </button>
+              );
+            })
+          )}
         </aside>
 
         <main className="gn-payment-panel">
           {!selectedProject ? (
             <div className="gn-payment-empty">
               <h2>No Invoice Available</h2>
-              <p>Approve freelancer work first to enable demo payment.</p>
+              <p>
+                Approve freelancer work first to enable payment.
+              </p>
             </div>
           ) : (
             <>
               <div className="gn-payment-invoice-top">
                 <div>
-                  <span className="gn-payment-eyebrow">PROJECT INVOICE</span>
+                  <span className="gn-payment-eyebrow">
+                    PROJECT INVOICE
+                  </span>
                   <h2>{selectedProject.title}</h2>
                   <p>ID: {selectedProject.id}</p>
                 </div>
-                <span className="gn-payment-status">Work Approved ✓</span>
+
+                <span className="gn-payment-status">
+                  Work Approved ✓
+                </span>
               </div>
+
               <div className="gn-payment-details">
-                <div><span>Client</span><strong>{selectedProject.clientName || "Client"}</strong></div>
-                <div><span>Freelancer</span><strong>{selectedProject.freelancerName || "Freelancer"}</strong></div>
-                <div><span>Currency</span><strong>{selectedCurrency}</strong></div>
+                <div>
+                  <span>Client</span>
+                  <strong>
+                    {selectedProject.clientName || "Client"}
+                  </strong>
+                </div>
+
+                <div>
+                  <span>Freelancer</span>
+                  <strong>
+                    {selectedProject.freelancerName || "Freelancer"}
+                  </strong>
+                </div>
+
+                <div>
+                  <span>Currency</span>
+                  <strong>{selectedCurrency}</strong>
+                </div>
               </div>
+
               <div className="gn-payment-summary">
                 <div>
                   <span>Project Amount</span>
-                  <strong>{money(quote?.base, selectedCurrency)}</strong>
+                  <strong>
+                    {money(quote?.base, selectedCurrency)}
+                  </strong>
                 </div>
+
                 <div>
                   <span>Client Late-Payment Fee</span>
-                  <strong>{money(quote?.lateFee, selectedCurrency)}</strong>
+                  <strong>
+                    {money(quote?.lateFee, selectedCurrency)}
+                  </strong>
                 </div>
+
                 <div className="gn-payment-total">
                   <span>Total Payable by Client</span>
-                  <strong>{money(quote?.total, selectedCurrency)}</strong>
+                  <strong>
+                    {money(quote?.total, selectedCurrency)}
+                  </strong>
                 </div>
               </div>
 
               <div className="gn-payment-summary gn-freelancer-payout-summary">
                 <h3>Freelancer Payout Breakdown</h3>
+
                 <div>
                   <span>Project Amount</span>
-                  <strong>{money(quote?.base, selectedCurrency)}</strong>
+                  <strong>
+                    {money(quote?.base, selectedCurrency)}
+                  </strong>
                 </div>
+
                 <div>
                   <span>Late-Submission Penalty</span>
                   <strong>
-                    − {money(quote?.submissionPenalty || 0, selectedCurrency)}
+                    − {money(
+                      quote?.submissionPenalty || 0,
+                      selectedCurrency
+                    )}
                   </strong>
                 </div>
+
                 <div className="gn-payment-total">
                   <span>Freelancer Net Payout</span>
                   <strong>
-                    {money(quote?.freelancerPayout ?? quote?.base, selectedCurrency)}
+                    {money(
+                      quote?.freelancerPayout ?? quote?.base,
+                      selectedCurrency
+                    )}
                   </strong>
                 </div>
-                {Number(quote?.submissionDaysLate || 0) > 0 && (
-                  <p className="gn-payment-muted">
-                    Submission was {quote.submissionDaysLate} day(s) late.
-                  </p>
-                )}
-                {Number(quote?.paymentDaysLate ?? quote?.daysLate ?? 0) > 0 && (
-                  <p className="gn-payment-muted">
-                    Client payment is {quote.paymentDaysLate ?? quote.daysLate} day(s) late.
-                  </p>
-                )}
+
                 <p className="gn-payment-muted">
-                  The freelancer penalty is deducted from the freelancer payout; it does not increase the client's payable amount.
+                  The freelancer penalty is deducted from the
+                  freelancer payout. It does not increase the
+                  client's bill.
                 </p>
               </div>
+
               {existingPayment ? (
                 <div className="gn-payment-success">
                   <div className="gn-success-icon">✓</div>
-                  <h3>Demo Payment Successful!</h3>
-                  <p>Mock API request completed successfully. No real money was transferred.</p>
+                  <h3>Payment Successful</h3>
+                  <p>
+                    GigNova Mock Gateway recorded this payment
+                    in MySQL.
+                  </p>
+
                   <div className="gn-transaction-details">
-                    <div><span>Transaction ID</span><strong>{existingPayment.transactionId}</strong></div>
-                    <div><span>Method</span><strong>{String(existingPayment.method || "").toUpperCase()}</strong></div>
-                    <div><span>Amount Paid by Client</span><strong>{money(existingPayment.amount, currencyOf(existingPayment))}</strong></div>
-                    <div><span>Freelancer Late Penalty</span><strong>{money(existingPayment.submissionPenalty || 0, currencyOf(existingPayment))}</strong></div>
-                    <div><span>Freelancer Net Payout</span><strong>{money(existingPayment.freelancerPayout ?? existingPayment.base, currencyOf(existingPayment))}</strong></div>
-                    <div><span>Date</span><strong>{formatDate(existingPayment.createdAt)}</strong></div>
+                    <div>
+                      <span>Transaction ID</span>
+                      <strong>
+                        {existingPayment.transactionId ||
+                          existingPayment.razorpayPaymentId}
+                      </strong>
+                    </div>
+
+                    <div>
+                      <span>Amount Paid</span>
+                      <strong>
+                        {money(
+                          existingPayment.amount,
+                          existingPayment.currency || selectedCurrency
+                        )}
+                      </strong>
+                    </div>
+
+                    <div>
+                      <span>Payment Method</span>
+                      <strong>{methodLabel(existingPayment.method)}</strong>
+                    </div>
+
+                    <div>
+                      <span>Freelancer Net Payout</span>
+                      <strong>
+                        {money(
+                          existingPayment.freelancerPayout,
+                          selectedCurrency
+                        )}
+                      </strong>
+                    </div>
+
+                    <div>
+                      <span>Date</span>
+                      <strong>
+                        {formatDate(
+                          existingPayment.createdAt ||
+                          existingPayment.paidAt
+                        )}
+                      </strong>
+                    </div>
                   </div>
-                  <button type="button" className="gn-payment-secondary" onClick={() => printReceipt(existingPayment)}>
-                    🧾 Download Demo Receipt
+
+                  <button
+                    type="button"
+                    className="gn-payment-secondary"
+                    onClick={() => printReceipt(existingPayment)}
+                  >
+                    🧾 Print Payment Receipt
                   </button>
                 </div>
               ) : (
                 <>
-                  <h3 className="gn-method-title">Choose Demo Payment Method</h3>
-                  <div className="gn-method-grid">
-                    {[
-                      { key: "upi", icon: "📱", label: "UPI" },
-                      { key: "card", icon: "💳", label: "Card" },
-                      { key: "netbanking", icon: "🏦", label: "Netbanking" },
-                    ].map((option) => (
-                      <button key={option.key} type="button" disabled={loading}
-                        className={"gn-method-card " + (method === option.key ? "selected" : "")}
-                        onClick={() => { setMethod(option.key); setError(""); }}>
-                        <span>{option.icon}</span><strong>{option.label}</strong><small>Demo</small>
-                      </button>
-                    ))}
-                  </div>
-                  {method === "upi" && (
-                    <div className="gn-method-form">
-                      <h4>Pay with Demo UPI</h4><label htmlFor="gn-upi-id">Demo UPI ID</label>
-                      <input id="gn-upi-id" type="text" value={upiId} disabled={loading}
-                        onChange={(e) => setUpiId(e.target.value)} placeholder="demo@upi" autoComplete="off" maxLength={60} />
-                      <p>Enter a fictional UPI ID such as <strong>demo@upi</strong>. Do not enter your real UPI ID.</p>
+                  {projectHasProcessedOrder && (
+                    <div className="gn-payment-summary">
+                      <h3>Previous Payment Attempt</h3>
+                      <p>
+                        A payment transaction has already been recorded
+                        for this project. Check Transaction History
+                        for its current status.
+                      </p>
                     </div>
                   )}
-                  {method === "card" && (
-                    <div className="gn-method-form">
-                      <h4>Demo Card Payment</h4>
-                      <p>This simulates a card payment. No real card number, expiry date or CVV is required.</p>
-                      <div className="gn-demo-card"><span>GIGNOVA DEMO CARD</span><strong>•••• •••• •••• DEMO</strong><small>TEST PAYMENT ONLY</small></div>
+
+                  {!pendingOrder &&
+                    !projectHasProcessedOrder && (
+                    <div className="gn-payment-summary">
+                      <h3>Select Demo Payment Method</h3>
+
+                      <div className="gn-payment-methods">
+                        {PAYMENT_METHODS.map((method) => (
+                          <label
+                            key={method.value}
+                            className={`gn-payment-method ${
+                              selectedMethod === method.value
+                                ? "active"
+                                : ""
+                            }`}
+                          >
+                            <input
+                              type="radio"
+                              name="paymentMethod"
+                              value={method.value}
+                              checked={selectedMethod === method.value}
+                              onChange={() => {
+                                setSelectedMethod(method.value);
+                                setError("");
+                              }}
+                            />
+                            <span>{method.icon}</span>
+                            <strong>{method.label}</strong>
+                          </label>
+                        ))}
+                      </div>
                     </div>
                   )}
-                  {method === "netbanking" && (
-                    <div className="gn-method-form">
-                      <h4>Demo Netbanking</h4><label htmlFor="gn-demo-bank">Select Demo Bank</label>
-                      <select id="gn-demo-bank" value={demoBank} disabled={loading} onChange={(e) => setDemoBank(e.target.value)}>
-                        <option value="SBI">SBI — Demo</option><option value="HDFC">HDFC — Demo</option>
-                        <option value="ICICI">ICICI — Demo</option><option value="Axis">Axis — Demo</option>
-                      </select>
-                      <p>No bank login or real transaction will take place.</p>
-                    </div>
-                  )}
+
                   <div className="gn-payment-security">
-                    <span>🔌</span>
-                    <div><strong>Mock API Integration</strong>
-                      <p>Sends a real HTTP POST request to JSONPlaceholder. It does not process real payments.</p>
+                    <span>🔒</span>
+                    <div>
+                      <strong>GigNova Mock Payment Gateway</strong>
+                      <p>
+                        This is a simulated payment system connected
+                        to your Node.js backend and MySQL database.
+                        No card details or real money are involved.
+                      </p>
                     </div>
                   </div>
-                  {error && <div className="gn-api-error" role="alert">⚠ {error}</div>}
-                  <button type="button" className="gn-payment-primary" disabled={loading || !quote} onClick={handlePayment}>
-                    {loading ? <><span className="gn-spinner" />Connecting to Mock API...</> :
-                      <>Simulate {method.toUpperCase()} Payment {money(quote?.total, selectedCurrency)} →</>}
-                  </button>
+
+                  {selectedCurrency !== "INR" && (
+                    <div className="gn-api-error" role="alert">
+                      Mock payments currently support INR projects only.
+                    </div>
+                  )}
+
+                  {error && (
+                    <div className="gn-api-error" role="alert">
+                      ⚠ {error}
+                    </div>
+                  )}
+
+                  {successMessage && (
+                    <div className="gn-payment-success" role="status">
+                      {successMessage}
+                    </div>
+                  )}
+
+                  {!pendingOrder && !projectHasProcessedOrder ? (
+                    <button
+                      type="button"
+                      className="gn-payment-primary"
+                      disabled={
+                        loading ||
+                        !quote ||
+                        selectedCurrency !== "INR"
+                      }
+                      onClick={handlePayment}
+                    >
+                      {loading
+                        ? "Creating payment order..."
+                        : `Continue to Mock Payment ${money(
+                            quote?.total,
+                            selectedCurrency
+                          )} →`}
+                    </button>
+                  ) : pendingOrder ? (
+                    <div className="gn-payment-summary">
+                      <h3>Mock Payment Checkout</h3>
+
+                      <p>
+                        Order ID: <code>{pendingOrder.orderId}</code>
+                      </p>
+
+                      <div>
+                        <span>Payment Method</span>
+                        <strong>
+                          {methodLabel(pendingOrder.method)}
+                        </strong>
+                      </div>
+
+                      <div>
+                        <span>Payment Amount</span>
+                        <strong>
+                          {money(
+                            pendingOrder.amount,
+                            pendingOrder.currency
+                          )}
+                        </strong>
+                      </div>
+
+                      <p className="gn-payment-muted">
+                        Choose a simulated outcome. No real payment
+                        will be made.
+                      </p>
+
+                      <button
+                        type="button"
+                        className="gn-payment-primary"
+                        disabled={loading}
+                        onClick={() => completeMockPayment("success")}
+                      >
+                        {loading
+                          ? "Processing..."
+                          : "✓ Simulate Payment Success"}
+                      </button>
+
+                      <button
+                        type="button"
+                        className="gn-payment-secondary"
+                        disabled={loading}
+                        onClick={() => completeMockPayment("failure")}
+                      >
+                        ✕ Simulate Payment Failure
+                      </button>
+
+                      <button
+                        type="button"
+                        className="gn-payment-secondary"
+                        disabled={loading}
+                        onClick={() => completeMockPayment("pending")}
+                      >
+                        ⏳ Simulate Payment Pending
+                      </button>
+
+                      <button
+                        type="button"
+                        className="gn-payment-secondary"
+                        disabled={loading}
+                        onClick={cancelPendingPayment}
+                      >
+                        Cancel Checkout
+                      </button>
+                    </div>
+                  ) : null}
                 </>
               )}
-              {apiResult && (
-                <div className="gn-api-response">
-                  <h4>API Response</h4>
-                  <div><span>HTTP Status</span><strong>{apiResult.status}</strong></div>
-                  <div><span>Mock Resource ID</span><strong>{apiResult.id}</strong></div>
-                  <div><span>Endpoint</span><code>{API_URL}</code></div>
-                </div>
-              )}
-              <p className="gn-payment-disclaimer">Educational demonstration only. No real money is transferred.</p>
             </>
           )}
         </main>
@@ -402,29 +951,101 @@ export default function PaymentCenter() {
 
       <section className="gn-payment-panel gn-payment-history">
         <div className="gn-history-heading">
-          <div><h2>Transaction History</h2><p>Browser-saved mock API transactions</p></div>
-          <span className="gn-demo-badge">MOCK API</span>
+          <div>
+            <h2>Transaction History</h2>
+            <p>Backend-stored Mock Gateway transactions</p>
+          </div>
+
+          <span className="gn-demo-badge">
+            MOCK MODE
+          </span>
         </div>
+
         <div className="gn-history-filters">
-          <input type="text" placeholder="Search project or transaction ID..." value={search}
-            onChange={(e) => setSearch(e.target.value)} />
+          <input
+            type="text"
+            placeholder="Search project, transaction, method or status..."
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+
+          <button
+            type="button"
+            className="gn-payment-secondary"
+            onClick={refreshTransactions}
+            disabled={loading}
+          >
+            Refresh
+          </button>
         </div>
+
         {filteredHistory.length === 0 ? (
-          <div className="gn-history-empty">No demo transactions found.</div>
+          <div className="gn-history-empty">
+            No mock transactions found.
+          </div>
         ) : (
           <div className="gn-payment-table-wrap">
             <table>
-              <thead><tr><th>Transaction ID</th><th>Project</th><th>Method</th><th>Amount</th><th>Status</th><th>Date</th><th>Receipt</th></tr></thead>
+              <thead>
+                <tr>
+                  <th>Transaction ID</th>
+                  <th>Project</th>
+                  <th>Method</th>
+                  <th>Amount</th>
+                  <th>Status</th>
+                  <th>Date</th>
+                  <th>Receipt</th>
+                </tr>
+              </thead>
+
               <tbody>
                 {filteredHistory.map((item) => (
-                  <tr key={item.transactionId}>
-                    <td><code>{item.transactionId}</code></td>
+                  <tr
+                    key={
+                      item.razorpayPaymentId ||
+                      item.transactionId
+                    }
+                  >
+                    <td>
+                      <code>
+                        {item.transactionId ||
+                          item.razorpayPaymentId}
+                      </code>
+                    </td>
+
                     <td>{item.projectTitle}</td>
-                    <td>{String(item.method || "").toUpperCase()}</td>
-                    <td>{money(item.amount, currencyOf(item))}</td>
-                    <td><span className="gn-history-status">Demo Success</span></td>
+
+                    <td>{methodLabel(item.method)}</td>
+
+                    <td>
+                      {money(item.amount, item.currency || "INR")}
+                    </td>
+
+                    <td>
+                      <span
+                        className={`gn-history-status gn-status-${String(
+                          item.status || "unknown"
+                        ).toLowerCase()}`}
+                      >
+                        {statusLabel(item.status)}
+                      </span>
+                    </td>
+
                     <td>{formatDate(item.createdAt)}</td>
-                    <td><button type="button" className="gn-receipt-btn" onClick={() => printReceipt(item)}>Receipt</button></td>
+
+                    <td>
+                      {item.status === "paid" ? (
+                        <button
+                          type="button"
+                          className="gn-receipt-btn"
+                          onClick={() => printReceipt(item)}
+                        >
+                          Receipt
+                        </button>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -432,6 +1053,11 @@ export default function PaymentCenter() {
           </div>
         )}
       </section>
+
+      <p className="gn-payment-disclaimer">
+        GigNova MOCK PAYMENT MODE. All transactions are simulated
+        for educational demonstration. No real money is transferred.
+      </p>
     </div>
   );
 }

@@ -10,12 +10,14 @@ import React, {
 
 const GigNovaContext = createContext(null);
 
+const API_BASE =
+  import.meta.env.VITE_API_BASE_URL ||
+  "http://localhost:5000";
+
 const readStorage = (key, fallback) => {
   try {
     const value = localStorage.getItem(key);
-    return value === null
-      ? fallback
-      : JSON.parse(value);
+    return value === null ? fallback : JSON.parse(value);
   } catch (error) {
     console.error(`Could not read ${key}:`, error);
     return fallback;
@@ -51,25 +53,18 @@ const amountOf = (value) => {
     typeof value === "number"
       ? value
       : Number(
-          String(value ?? "").replace(
-            /[^\d.-]/g,
-            ""
-          )
+          String(value ?? "").replace(/[^\d.-]/g, "")
         );
 
   return Number.isFinite(n) && n > 0 ? n : 0;
 };
 
-// Demo payment rules. These rates should be agreed by both parties
-// before a project starts. They are illustrative, not real gateway fees.
-const FREELANCER_LATE_RATE_PER_DAY = 0.02; // 2% per late day
-const FREELANCER_PENALTY_CAP = 0.20; // maximum 20% deduction
-const CLIENT_LATE_RATE_PER_DAY = 0.001; // 0.1% per late day
-const CLIENT_LATE_FEE_CAP = 0.05; // maximum 5% late fee
+const FREELANCER_LATE_RATE_PER_DAY = 0.02;
+const FREELANCER_PENALTY_CAP = 0.20;
+const CLIENT_LATE_RATE_PER_DAY = 0.001;
+const CLIENT_LATE_FEE_CAP = 0.05;
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
 
-// A date-only deadline (YYYY-MM-DD) means the end of that local day.
-// Submitting after midnight on the following day counts as one late day.
 const getSubmissionLateDays = (deadline, submittedAt) => {
   if (!deadline || !submittedAt) return 0;
 
@@ -89,20 +84,30 @@ const getSubmissionLateDays = (deadline, submittedAt) => {
     0,
     0
   ).getTime();
+
   const submittedTime = new Date(submittedAt).getTime();
 
-  if (!Number.isFinite(submittedTime) || submittedTime < deadlineExclusive) {
+  if (
+    !Number.isFinite(submittedTime) ||
+    submittedTime < deadlineExclusive
+  ) {
     return 0;
   }
 
-  return Math.floor((submittedTime - deadlineExclusive) / DAY_IN_MS) + 1;
+  return (
+    Math.floor(
+      (submittedTime - deadlineExclusive) / DAY_IN_MS
+    ) + 1
+  );
 };
 
-// If payment is past its due timestamp, any started late day counts as one.
 const getPaymentLateDays = (dueAt, now = Date.now()) => {
   if (!dueAt) return 0;
+
   const dueTime = new Date(dueAt).getTime();
+
   if (!Number.isFinite(dueTime) || now <= dueTime) return 0;
+
   return Math.ceil((now - dueTime) / DAY_IN_MS);
 };
 
@@ -122,10 +127,7 @@ const isFreelancerFor = (project, user) =>
   (
     sameId(project.freelancerId, user.id) ||
     sameId(project.freelancerId, user.email) ||
-    sameId(
-      project.freelancerEmail,
-      user.email
-    )
+    sameId(project.freelancerEmail, user.email)
   );
 
 const defaultGigs = [
@@ -197,70 +199,35 @@ export function GigNovaProvider({ children }) {
     readStorage("gignovaReviews", [])
   );
 
-  const [invitations, setInvitations] = useState(
-    () => readStorage("gignovaInvitations", [])
+  const [invitations, setInvitations] = useState(() =>
+    readStorage("gignovaInvitations", [])
   );
 
   const [payments, setPayments] = useState(() =>
     readStorage("gignovaDemoPayments", [])
   );
 
-  const [submissions, setSubmissions] = useState(
-    () => readStorage("gignovaSubmissions", [])
+  const [submissions, setSubmissions] = useState(() =>
+    readStorage("gignovaSubmissions", [])
   );
 
-  const [storageError, setStorageError] =
-    useState("");
+  const [storageError, setStorageError] = useState("");
 
-  // Save data to localStorage.
+  // SAVE DATA TO LOCAL STORAGE
   useEffect(() => {
     try {
-      localStorage.setItem(
-        "gignovaLoggedIn",
-        JSON.stringify(user)
-      );
-
-      localStorage.setItem(
-        "gignovaGigs",
-        JSON.stringify(gigs)
-      );
-
-      localStorage.setItem(
-        "gignovaProposals",
-        JSON.stringify(proposals)
-      );
-
-      localStorage.setItem(
-        "gignovaProjects",
-        JSON.stringify(projects)
-      );
-
-      localStorage.setItem(
-        "gignovaReviews",
-        JSON.stringify(reviews)
-      );
-
-      localStorage.setItem(
-        "gignovaInvitations",
-        JSON.stringify(invitations)
-      );
-
-      localStorage.setItem(
-        "gignovaDemoPayments",
-        JSON.stringify(payments)
-      );
-
-      localStorage.setItem(
-        "gignovaSubmissions",
-        JSON.stringify(submissions)
-      );
+      localStorage.setItem("gignovaLoggedIn", JSON.stringify(user));
+      localStorage.setItem("gignovaGigs", JSON.stringify(gigs));
+      localStorage.setItem("gignovaProposals", JSON.stringify(proposals));
+      localStorage.setItem("gignovaProjects", JSON.stringify(projects));
+      localStorage.setItem("gignovaReviews", JSON.stringify(reviews));
+      localStorage.setItem("gignovaInvitations", JSON.stringify(invitations));
+      localStorage.setItem("gignovaDemoPayments", JSON.stringify(payments));
+      localStorage.setItem("gignovaSubmissions", JSON.stringify(submissions));
 
       setStorageError("");
     } catch (error) {
-      console.error(
-        "Could not save GigNova data:",
-        error
-      );
+      console.error("Could not save GigNova data:", error);
 
       setStorageError(
         "Your browser could not save changes. Check available storage."
@@ -292,23 +259,16 @@ export function GigNovaProvider({ children }) {
   const addGig = useCallback(
     (newGig) => {
       if (!user) {
-        throw new Error(
-          "Please log in before posting a gig."
-        );
+        throw new Error("Please log in before posting a gig.");
       }
 
       const gig = {
         ...newGig,
         id: newGig.id ?? createId("gig"),
-        ownerId:
-          user.id ?? user.email ?? user.name,
-        postedBy:
-          user.name ??
-          user.email ??
-          "GigNova user",
+        ownerId: user.id ?? user.email ?? user.name,
+        postedBy: user.name ?? user.email ?? "GigNova user",
         status: "open",
-        paymentType:
-          newGig.paymentType ?? "fixed",
+        paymentType: newGig.paymentType ?? "fixed",
       };
 
       setGigs((current) => [gig, ...current]);
@@ -320,21 +280,12 @@ export function GigNovaProvider({ children }) {
 
   const deleteGig = useCallback(
     (gigId) => {
-      const gig = gigs.find((x) =>
-        sameId(x.id, gigId)
-      );
+      const gig = gigs.find((x) => sameId(x.id, gigId));
 
-      const ownerId =
-        user?.id ?? user?.email ?? user?.name;
+      const ownerId = user?.id ?? user?.email ?? user?.name;
 
-      if (
-        !gig ||
-        !user ||
-        !sameId(gig.ownerId, ownerId)
-      ) {
-        throw new Error(
-          "You can only delete your own gigs."
-        );
+      if (!gig || !user || !sameId(gig.ownerId, ownerId)) {
+        throw new Error("You can only delete your own gigs.");
       }
 
       if (
@@ -343,9 +294,7 @@ export function GigNovaProvider({ children }) {
             sameId(p.gigId, gigId) &&
             p.status === "accepted"
         ) ||
-        projects.some((p) =>
-          sameId(p.gigId, gigId)
-        )
+        projects.some((p) => sameId(p.gigId, gigId))
       ) {
         throw new Error(
           "A gig with an accepted proposal or project cannot be deleted."
@@ -353,9 +302,7 @@ export function GigNovaProvider({ children }) {
       }
 
       setGigs((current) =>
-        current.filter(
-          (x) => !sameId(x.id, gigId)
-        )
+        current.filter((x) => !sameId(x.id, gigId))
       );
     },
     [gigs, proposals, projects, user]
@@ -365,14 +312,10 @@ export function GigNovaProvider({ children }) {
   const addProposal = useCallback(
     (newProposal) => {
       if (!user) {
-        throw new Error(
-          "Please log in to submit a proposal."
-        );
+        throw new Error("Please log in to submit a proposal.");
       }
 
-      const gig = gigs.find((x) =>
-        sameId(x.id, newProposal.gigId)
-      );
+      const gig = gigs.find((x) => sameId(x.id, newProposal.gigId));
 
       if (!gig || gig.status !== "open") {
         throw new Error(
@@ -380,13 +323,9 @@ export function GigNovaProvider({ children }) {
         );
       }
 
-      const userId =
-        user.id ?? user.email ?? user.name;
+      const userId = user.id ?? user.email ?? user.name;
 
-      if (
-        gig.ownerId != null &&
-        sameId(gig.ownerId, userId)
-      ) {
+      if (gig.ownerId != null && sameId(gig.ownerId, userId)) {
         throw new Error(
           "You cannot submit a proposal to your own gig."
         );
@@ -395,19 +334,10 @@ export function GigNovaProvider({ children }) {
       if (
         proposals.some(
           (p) =>
-            sameId(
-              p.gigId,
-              newProposal.gigId
-            ) &&
+            sameId(p.gigId, newProposal.gigId) &&
             (
-              sameId(
-                p.freelancerId,
-                userId
-              ) ||
-              sameId(
-                p.freelancerEmail,
-                user.email
-              )
+              sameId(p.freelancerId, userId) ||
+              sameId(p.freelancerEmail, user.email)
             )
         )
       ) {
@@ -418,24 +348,47 @@ export function GigNovaProvider({ children }) {
 
       const bidAmount = Number(newProposal.bidAmount);
       const deliveryDays = Number(newProposal.deliveryDays);
-      const coverLetter = String(newProposal.coverLetter ?? "").trim();
-      const proposedCurrency = newProposal.currency || newProposal.bidCurrency;
-      const currency = proposedCurrency || (
-        gig.currency === "USD" || gig.budgetCurrency === "USD" ||
-        String(gig.budget || "").includes("$") ? "USD" : "INR"
-      );
+      const coverLetter = String(
+        newProposal.coverLetter ?? ""
+      ).trim();
+
+      const proposedCurrency =
+        newProposal.currency || newProposal.bidCurrency;
+
+      const currency =
+        proposedCurrency ||
+        (
+          gig.currency === "USD" ||
+          gig.budgetCurrency === "USD" ||
+          String(gig.budget || "").includes("$")
+            ? "USD"
+            : "INR"
+        );
 
       if (!["INR", "USD"].includes(currency)) {
-        throw new Error("Please select INR or USD for your proposal.");
+        throw new Error(
+          "Please select INR or USD for your proposal."
+        );
       }
+
       if (!Number.isFinite(bidAmount) || bidAmount <= 0) {
         throw new Error("Bid amount must be greater than zero.");
       }
-      if (!Number.isInteger(deliveryDays) || deliveryDays < 1 || deliveryDays > 3650) {
-        throw new Error("Delivery time must be between 1 and 3650 days.");
+
+      if (
+        !Number.isInteger(deliveryDays) ||
+        deliveryDays < 1 ||
+        deliveryDays > 3650
+      ) {
+        throw new Error(
+          "Delivery time must be between 1 and 3650 days."
+        );
       }
+
       if (coverLetter.length < 20 || coverLetter.length > 3000) {
-        throw new Error("Cover letter must be between 20 and 3000 characters.");
+        throw new Error(
+          "Cover letter must be between 20 and 3000 characters."
+        );
       }
 
       const proposal = {
@@ -445,21 +398,15 @@ export function GigNovaProvider({ children }) {
         coverLetter,
         currency,
         bidCurrency: currency,
-        id:
-          newProposal.id ??
-          createId("proposal"),
+        id: newProposal.id ?? createId("proposal"),
         freelancerId: userId,
-        freelancerName:
-          user.name ?? "Freelancer",
+        freelancerName: user.name ?? "Freelancer",
         freelancerEmail: user.email ?? "",
         status: "pending",
         createdAt: new Date().toISOString(),
       };
 
-      setProposals((current) => [
-        proposal,
-        ...current,
-      ]);
+      setProposals((current) => [proposal, ...current]);
 
       return proposal;
     },
@@ -468,22 +415,12 @@ export function GigNovaProvider({ children }) {
 
   const updateProposalStatus = useCallback(
     (gigId, proposalId, nextStatus) => {
-      if (
-        !["accepted", "rejected"].includes(
-          nextStatus
-        )
-      ) {
-        throw new Error(
-          "Invalid proposal status."
-        );
+      if (!["accepted", "rejected"].includes(nextStatus)) {
+        throw new Error("Invalid proposal status.");
       }
 
-      const gig = gigs.find((x) =>
-        sameId(x.id, gigId)
-      );
-
-      const ownerId =
-        user?.id ?? user?.email ?? user?.name;
+      const gig = gigs.find((x) => sameId(x.id, gigId));
+      const ownerId = user?.id ?? user?.email ?? user?.name;
 
       if (
         !user ||
@@ -519,8 +456,7 @@ export function GigNovaProvider({ children }) {
               ? {
                   ...x,
                   status: "accepted",
-                  acceptedProposalId:
-                    proposalId,
+                  acceptedProposalId: proposalId,
                 }
               : x
           )
@@ -532,10 +468,7 @@ export function GigNovaProvider({ children }) {
               ? x
               : {
                   ...x,
-                  status: sameId(
-                    x.id,
-                    proposalId
-                  )
+                  status: sameId(x.id, proposalId)
                     ? "accepted"
                     : "rejected",
                 }
@@ -543,13 +476,16 @@ export function GigNovaProvider({ children }) {
         );
 
         setProjects((current) => {
-          if (
-            current.some((p) =>
-              sameId(p.gigId, gigId)
-            )
-          ) {
+          if (current.some((p) => sameId(p.gigId, gigId))) {
             return current;
           }
+
+          const projectCurrency =
+            proposal.currency ||
+            proposal.bidCurrency ||
+            gig.currency ||
+            gig.budgetCurrency ||
+            (String(gig.budget || "").includes("$") ? "USD" : "INR");
 
           const newProject = {
             id: `project-${gig.id}`,
@@ -557,33 +493,19 @@ export function GigNovaProvider({ children }) {
             proposalId: proposal.id,
             title: gig.title,
             clientId: gig.ownerId,
-            clientName:
-              gig.postedBy || "Client",
+            clientName: gig.postedBy || "Client",
             freelancerId:
-              proposal.freelancerId ??
-              proposal.freelancerEmail,
-            freelancerEmail:
-              proposal.freelancerEmail || "",
-            freelancerName:
-              proposal.freelancerName ||
-              "Freelancer",
-            budget:
-              proposal.bidAmount ??
-              gig.budget,
+              proposal.freelancerId ?? proposal.freelancerEmail,
+            freelancerEmail: proposal.freelancerEmail || "",
+            freelancerName: proposal.freelancerName || "Freelancer",
+            budget: proposal.bidAmount ?? gig.budget,
             budgetAmount: proposal.bidAmount,
-            currency: proposal.currency || proposal.bidCurrency ||
-              gig.currency || gig.budgetCurrency ||
-              (String(gig.budget || "").includes("$") ? "USD" : "INR"),
-            budgetCurrency: proposal.currency || proposal.bidCurrency ||
-              gig.currency || gig.budgetCurrency ||
-              (String(gig.budget || "").includes("$") ? "USD" : "INR"),
-            paymentType:
-              gig.paymentType || "fixed",
-            deadline:
-              gig.deadline || null,
+            currency: projectCurrency,
+            budgetCurrency: projectCurrency,
+            paymentType: gig.paymentType || "fixed",
+            deadline: gig.deadline || null,
             status: "accepted",
-            createdAt:
-              new Date().toISOString(),
+            createdAt: new Date().toISOString(),
             startedAt: null,
             submittedAt: null,
             completedAt: null,
@@ -594,12 +516,8 @@ export function GigNovaProvider({ children }) {
       } else {
         setProposals((current) =>
           current.map((x) =>
-            sameId(x.id, proposalId) &&
-            sameId(x.gigId, gigId)
-              ? {
-                  ...x,
-                  status: "rejected",
-                }
+            sameId(x.id, proposalId) && sameId(x.gigId, gigId)
+              ? { ...x, status: "rejected" }
               : x
           )
         );
@@ -612,19 +530,13 @@ export function GigNovaProvider({ children }) {
   const updateProjectStatus = useCallback(
     (projectId, nextStatus) => {
       if (!user) {
-        throw new Error(
-          "Please log in first."
-        );
+        throw new Error("Please log in first.");
       }
 
-      const project = projects.find((x) =>
-        sameId(x.id, projectId)
-      );
+      const project = projects.find((x) => sameId(x.id, projectId));
 
       if (!project) {
-        throw new Error(
-          "Project not found."
-        );
+        throw new Error("Project not found.");
       }
 
       let fields = null;
@@ -636,8 +548,7 @@ export function GigNovaProvider({ children }) {
       ) {
         fields = {
           status: "in_progress",
-          startedAt:
-            new Date().toISOString(),
+          startedAt: new Date().toISOString(),
         };
       } else if (
         nextStatus === "in_review" &&
@@ -665,9 +576,7 @@ export function GigNovaProvider({ children }) {
 
       setProjects((current) =>
         current.map((x) =>
-          sameId(x.id, projectId)
-            ? { ...x, ...fields }
-            : x
+          sameId(x.id, projectId) ? { ...x, ...fields } : x
         )
       );
     },
@@ -678,14 +587,10 @@ export function GigNovaProvider({ children }) {
   const addReview = useCallback(
     ({ projectId, rating, comment }) => {
       if (!user) {
-        throw new Error(
-          "Please log in first."
-        );
+        throw new Error("Please log in first.");
       }
 
-      const project = projects.find((x) =>
-        sameId(x.id, projectId)
-      );
+      const project = projects.find((x) => sameId(x.id, projectId));
 
       if (
         !project ||
@@ -697,20 +602,14 @@ export function GigNovaProvider({ children }) {
         );
       }
 
-      if (
-        reviews.some((r) =>
-          sameId(r.projectId, projectId)
-        )
-      ) {
+      if (reviews.some((r) => sameId(r.projectId, projectId))) {
         throw new Error(
           "This project has already been reviewed."
         );
       }
 
       const numericRating = Number(rating);
-      const cleanComment = String(
-        comment || ""
-      ).trim();
+      const cleanComment = String(comment || "").trim();
 
       if (
         !Number.isInteger(numericRating) ||
@@ -734,25 +633,18 @@ export function GigNovaProvider({ children }) {
       const review = {
         id: `review-${project.id}`,
         projectId: project.id,
-        freelancerId:
-          project.freelancerId,
-        freelancerEmail:
-          project.freelancerEmail,
-        freelancerName:
-          project.freelancerName,
+        freelancerId: project.freelancerId,
+        freelancerEmail: project.freelancerEmail,
+        freelancerName: project.freelancerName,
         clientId: project.clientId,
         clientName: project.clientName,
         projectTitle: project.title,
         rating: numericRating,
         comment: cleanComment,
-        createdAt:
-          new Date().toISOString(),
+        createdAt: new Date().toISOString(),
       };
 
-      setReviews((current) => [
-        ...current,
-        review,
-      ]);
+      setReviews((current) => [...current, review]);
 
       return review;
     },
@@ -763,14 +655,8 @@ export function GigNovaProvider({ children }) {
     (freelancerId, freelancerEmail) =>
       reviews.filter(
         (r) =>
-          sameId(
-            r.freelancerId,
-            freelancerId
-          ) ||
-          sameId(
-            r.freelancerEmail,
-            freelancerEmail
-          )
+          sameId(r.freelancerId, freelancerId) ||
+          sameId(r.freelancerEmail, freelancerEmail)
       ),
     [reviews]
   );
@@ -779,29 +665,19 @@ export function GigNovaProvider({ children }) {
     (freelancerId, freelancerEmail) => {
       const list = reviews.filter(
         (r) =>
-          sameId(
-            r.freelancerId,
-            freelancerId
-          ) ||
-          sameId(
-            r.freelancerEmail,
-            freelancerEmail
-          )
+          sameId(r.freelancerId, freelancerId) ||
+          sameId(r.freelancerEmail, freelancerEmail)
       );
 
       if (!list.length) {
-        return {
-          average: 0,
-          total: 0,
-        };
+        return { average: 0, total: 0 };
       }
 
       return {
         average: Number(
           (
             list.reduce(
-              (sum, r) =>
-                sum + Number(r.rating),
+              (sum, r) => sum + Number(r.rating),
               0
             ) / list.length
           ).toFixed(1)
@@ -828,32 +704,20 @@ export function GigNovaProvider({ children }) {
         );
       }
 
-      const email = cleanEmail(
-        freelancerEmail
-      );
+      const email = cleanEmail(freelancerEmail);
 
       if (!email) {
-        throw new Error(
-          "Freelancer email is required."
-        );
+        throw new Error("Freelancer email is required.");
       }
 
-      if (
-        email === cleanEmail(user.email)
-      ) {
+      if (email === cleanEmail(user.email)) {
         throw new Error(
           "You cannot send an invitation to yourself."
         );
       }
 
-      const cleanTitle = String(
-        title || ""
-      ).trim();
-
-      const cleanDescription = String(
-        description || ""
-      ).trim();
-
+      const cleanTitle = String(title || "").trim();
+      const cleanDescription = String(description || "").trim();
       const amount = Number(budget);
 
       if (cleanTitle.length < 5) {
@@ -868,54 +732,34 @@ export function GigNovaProvider({ children }) {
         );
       }
 
-      if (
-        !Number.isFinite(amount) ||
-        amount <= 0
-      ) {
-        throw new Error(
-          "Enter a valid project budget."
-        );
+      if (!Number.isFinite(amount) || amount <= 0) {
+        throw new Error("Enter a valid project budget.");
       }
 
       if (
         !deadline ||
-        !/^\d{4}-\d{2}-\d{2}$/.test(
-          deadline
-        ) ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(deadline) ||
         deadline < todayLocal()
       ) {
-        throw new Error(
-          "Please select a valid deadline."
-        );
+        throw new Error("Please select a valid deadline.");
       }
 
       const invitation = {
         id: createId("invite"),
-        clientId:
-          user.id ??
-          user.email ??
-          user.name,
-        clientEmail:
-          cleanEmail(user.email),
-        clientName:
-          user.name || "Client",
+        clientId: user.id ?? user.email ?? user.name,
+        clientEmail: cleanEmail(user.email),
+        clientName: user.name || "Client",
         freelancerEmail: email,
-        freelancerName:
-          freelancerName ||
-          "Freelancer",
+        freelancerName: freelancerName || "Freelancer",
         title: cleanTitle,
         description: cleanDescription,
         budget: amount,
         deadline,
         status: "pending",
-        createdAt:
-          new Date().toISOString(),
+        createdAt: new Date().toISOString(),
       };
 
-      setInvitations((current) => [
-        invitation,
-        ...current,
-      ]);
+      setInvitations((current) => [invitation, ...current]);
 
       return invitation;
     },
@@ -925,45 +769,31 @@ export function GigNovaProvider({ children }) {
   const respondToInvitation = useCallback(
     (invitationId, response) => {
       if (!user?.email) {
-        throw new Error(
-          "Please log in first."
-        );
+        throw new Error("Please log in first.");
       }
 
-      if (
-        !["accepted", "rejected"].includes(
-          response
-        )
-      ) {
-        throw new Error(
-          "Invalid invitation response."
-        );
+      if (!["accepted", "rejected"].includes(response)) {
+        throw new Error("Invalid invitation response.");
       }
 
-      const invitation = invitations.find(
-        (x) =>
-          sameId(x.id, invitationId)
+      const invitation = invitations.find((x) =>
+        sameId(x.id, invitationId)
       );
 
       if (!invitation) {
-        throw new Error(
-          "Invitation not found."
-        );
+        throw new Error("Invitation not found.");
       }
 
       if (
-        cleanEmail(
-          invitation.freelancerEmail
-        ) !== cleanEmail(user.email)
+        cleanEmail(invitation.freelancerEmail) !==
+        cleanEmail(user.email)
       ) {
         throw new Error(
           "Only the invited freelancer can respond."
         );
       }
 
-      if (
-        invitation.status !== "pending"
-      ) {
+      if (invitation.status !== "pending") {
         throw new Error(
           "This invitation has already been handled."
         );
@@ -975,23 +805,17 @@ export function GigNovaProvider({ children }) {
             ? {
                 ...x,
                 status: response,
-                respondedAt:
-                  new Date().toISOString(),
+                respondedAt: new Date().toISOString(),
               }
             : x
         )
       );
 
       if (response === "accepted") {
-        const projectId =
-          `hire-project-${invitation.id}`;
+        const projectId = `hire-project-${invitation.id}`;
 
         setProjects((current) => {
-          if (
-            current.some((p) =>
-              sameId(p.id, projectId)
-            )
-          ) {
+          if (current.some((p) => sameId(p.id, projectId))) {
             return current;
           }
 
@@ -999,43 +823,30 @@ export function GigNovaProvider({ children }) {
             id: projectId,
             gigId: null,
             proposalId: null,
-            invitationId:
-              invitation.id,
+            invitationId: invitation.id,
             source: "direct_hire",
             title: invitation.title,
-            description:
-              invitation.description,
-            deadline:
-              invitation.deadline,
-            clientId:
-              invitation.clientId,
-            clientEmail:
-              invitation.clientEmail,
-            clientName:
-              invitation.clientName,
-            freelancerId:
-              user.id ?? user.email,
-            freelancerEmail:
-              invitation.freelancerEmail,
-            freelancerName:
-              invitation.freelancerName,
-            budget:
-              invitation.budget,
-            paymentType:
-              invitation.paymentType ||
-              "fixed",
+            description: invitation.description,
+            deadline: invitation.deadline,
+            clientId: invitation.clientId,
+            clientEmail: invitation.clientEmail,
+            clientName: invitation.clientName,
+            freelancerId: user.id ?? user.email,
+            freelancerEmail: invitation.freelancerEmail,
+            freelancerName: invitation.freelancerName,
+            budget: invitation.budget,
+            budgetAmount: invitation.budget,
+            currency: "INR",
+            budgetCurrency: "INR",
+            paymentType: invitation.paymentType || "fixed",
             status: "accepted",
-            createdAt:
-              new Date().toISOString(),
+            createdAt: new Date().toISOString(),
             startedAt: null,
             submittedAt: null,
             completedAt: null,
           };
 
-          return [
-            newProject,
-            ...current,
-          ];
+          return [newProject, ...current];
         });
       }
 
@@ -1056,28 +867,21 @@ export function GigNovaProvider({ children }) {
       fileData = "",
       hours = null,
     }) => {
-      const project = projects.find(
-        (x) =>
-          sameId(x.id, projectId)
+      const project = projects.find((x) =>
+        sameId(x.id, projectId)
       );
 
       if (
         !project ||
-        !isFreelancerFor(
-          project,
-          user
-        ) ||
-        project.status !==
-          "in_progress"
+        !isFreelancerFor(project, user) ||
+        project.status !== "in_progress"
       ) {
         throw new Error(
           "Only the working freelancer can submit this project."
         );
       }
 
-      const text = String(
-        message || ""
-      ).trim();
+      const text = String(message || "").trim();
 
       if (text.length < 10) {
         throw new Error(
@@ -1085,31 +889,18 @@ export function GigNovaProvider({ children }) {
         );
       }
 
-      if (
-        fileData &&
-        fileData.length > 550000
-      ) {
+      if (fileData && fileData.length > 550000) {
         throw new Error(
           "File too large for demo storage. Use a smaller file."
         );
       }
 
-      const kind =
-        project.paymentType ||
-        "fixed";
-
-      const h =
-        hours == null
-          ? null
-          : Number(hours);
+      const kind = project.paymentType || "fixed";
+      const h = hours == null ? null : Number(hours);
 
       if (
         kind === "hourly" &&
-        (
-          !Number.isFinite(h) ||
-          h <= 0 ||
-          h > 744
-        )
+        (!Number.isFinite(h) || h <= 0 || h > 744)
       ) {
         throw new Error(
           "Enter valid hours worked (1–744)."
@@ -1117,45 +908,28 @@ export function GigNovaProvider({ children }) {
       }
 
       const item = {
-        id:
-          createId("submission"),
-        projectId:
-          project.id,
+        id: createId("submission"),
+        projectId: project.id,
         message: text,
         fileName,
         fileData,
-        hours:
-          kind === "hourly"
-            ? h
-            : null,
-        createdAt:
-          new Date().toISOString(),
+        hours: kind === "hourly" ? h : null,
+        createdAt: new Date().toISOString(),
         status: "pending",
       };
 
-      setSubmissions(
-        (current) => [
-          item,
-          ...current,
-        ]
-      );
+      setSubmissions((current) => [item, ...current]);
 
-      setProjects(
-        (current) =>
-          current.map((x) =>
-            sameId(
-              x.id,
-              project.id
-            )
-              ? {
-                  ...x,
-                  status:
-                    "in_review",
-                  submittedAt:
-                    item.createdAt,
-                }
-              : x
-          )
+      setProjects((current) =>
+        current.map((x) =>
+          sameId(x.id, project.id)
+            ? {
+                ...x,
+                status: "in_review",
+                submittedAt: item.createdAt,
+              }
+            : x
+        )
       );
 
       return item;
@@ -1165,192 +939,113 @@ export function GigNovaProvider({ children }) {
 
   // REVIEW WORK
   const reviewWork = useCallback(
-    (
-      projectId,
-      decision,
-      feedback = ""
-    ) => {
-      const project =
-        projects.find(
-          (x) =>
-            sameId(
-              x.id,
-              projectId
-            )
-        );
+    (projectId, decision, feedback = "") => {
+      const project = projects.find((x) =>
+        sameId(x.id, projectId)
+      );
 
       if (
         !project ||
-        !isClientFor(
-          project,
-          user
-        ) ||
-        project.status !==
-          "in_review"
+        !isClientFor(project, user) ||
+        project.status !== "in_review"
       ) {
         throw new Error(
           "Only the client can review submitted work."
         );
       }
 
-      if (
-        ![
-          "approved",
-          "changes",
-        ].includes(decision)
-      ) {
-        throw new Error(
-          "Invalid review decision."
-        );
+      if (!["approved", "changes"].includes(decision)) {
+        throw new Error("Invalid review decision.");
       }
 
-      const latest =
-        submissions.find(
-          (x) =>
-            sameId(
-              x.projectId,
-              project.id
-            ) &&
-            x.status ===
-              "pending"
-        );
+      const latest = submissions.find(
+        (x) =>
+          sameId(x.projectId, project.id) &&
+          x.status === "pending"
+      );
 
       if (!latest) {
-        throw new Error(
-          "No pending work submission found."
-        );
+        throw new Error("No pending work submission found.");
       }
 
       if (
         decision === "changes" &&
-        String(feedback)
-          .trim().length < 5
+        String(feedback).trim().length < 5
       ) {
         throw new Error(
           "Please explain the requested changes."
         );
       }
 
-      const now =
-        new Date().toISOString();
+      const now = new Date().toISOString();
 
-      setSubmissions(
-        (current) =>
-          current.map((x) =>
-            sameId(
-              x.id,
-              latest.id
-            )
-              ? {
-                  ...x,
-                  status:
-                    decision ===
-                    "changes"
-                      ? "changes_requested"
-                      : "approved",
-                  feedback:
-                    String(
-                      feedback
-                    ).trim(),
-                  reviewedAt:
-                    now,
-                }
-              : x
-          )
+      setSubmissions((current) =>
+        current.map((x) =>
+          sameId(x.id, latest.id)
+            ? {
+                ...x,
+                status:
+                  decision === "changes"
+                    ? "changes_requested"
+                    : "approved",
+                feedback: String(feedback).trim(),
+                reviewedAt: now,
+              }
+            : x
+        )
       );
 
-      setProjects(
-        (current) =>
-          current.map((x) =>
-            sameId(
-              x.id,
-              project.id
-            )
-              ? {
-                  ...x,
-                  status:
-                    decision ===
-                    "approved"
-                      ? "completed"
-                      : "in_progress",
-                  ...(decision ===
-                  "approved"
-                    ? {
-                        completedAt:
-                          now,
-                        approvedAt:
-                          now,
-                        paymentDueAt:
-                          new Date(
-                            Date.now() +
-                              7 *
-                                86400000
-                          ).toISOString(),
-                      }
-                    : {
-                        submittedAt:
-                          null,
-                      }),
-                }
-              : x
-          )
+      setProjects((current) =>
+        current.map((x) =>
+          sameId(x.id, project.id)
+            ? {
+                ...x,
+                status:
+                  decision === "approved"
+                    ? "completed"
+                    : "in_progress",
+                ...(decision === "approved"
+                  ? {
+                      completedAt: now,
+                      approvedAt: now,
+                      paymentDueAt: new Date(
+                        Date.now() + 7 * 86400000
+                      ).toISOString(),
+                    }
+                  : {
+                      submittedAt: null,
+                    }),
+              }
+            : x
+        )
       );
     },
-    [
-      projects,
-      submissions,
-      user,
-    ]
+    [projects, submissions, user]
   );
 
-  // FIX: APPROVE WORK
   const approveWork = useCallback(
     (submissionId) => {
-      const submission =
-        submissions.find(
-          (item) =>
-            sameId(
-              item.id,
-              submissionId
-            )
-        );
+      const submission = submissions.find((item) =>
+        sameId(item.id, submissionId)
+      );
 
       if (!submission) {
-        throw new Error(
-          "Submission not found."
-        );
+        throw new Error("Submission not found.");
       }
 
-      return reviewWork(
-        submission.projectId,
-        "approved"
-      );
+      return reviewWork(submission.projectId, "approved");
     },
-    [
-      submissions,
-      reviewWork,
-    ]
+    [submissions, reviewWork]
   );
 
-  // FIX: REQUEST CHANGES
   const requestChanges = useCallback(
-    (
-      submissionId,
-      feedback
-    ) => {
-      const submission =
-        submissions.find(
-          (item) =>
-            sameId(
-              item.id,
-              submissionId
-            )
-        );
+    (submissionId, feedback) => {
+      const submission = submissions.find((item) =>
+        sameId(item.id, submissionId)
+      );
 
       if (!submission) {
-        throw new Error(
-          "Submission not found."
-        );
+        throw new Error("Submission not found.");
       }
 
       return reviewWork(
@@ -1359,21 +1054,18 @@ export function GigNovaProvider({ children }) {
         feedback
       );
     },
-    [
-      submissions,
-      reviewWork,
-    ]
+    [submissions, reviewWork]
   );
 
   // PAYMENT QUOTE
-  // Calculates the client's payable amount and the freelancer's net payout.
   const getPaymentQuote = useCallback(
     (projectId) => {
-      const project = projects.find((x) => sameId(x.id, projectId));
+      const project = projects.find((x) =>
+        sameId(x.id, projectId)
+      );
 
       if (!project) return null;
 
-      // Use the newest approved submission so revisions do not select an older one.
       const latestApproved = submissions
         .filter(
           (x) =>
@@ -1382,19 +1074,26 @@ export function GigNovaProvider({ children }) {
         )
         .sort(
           (a, b) =>
-            new Date(b.reviewedAt || b.createdAt || 0).getTime() -
-            new Date(a.reviewedAt || a.createdAt || 0).getTime()
+            new Date(
+              b.reviewedAt || b.createdAt || 0
+            ).getTime() -
+            new Date(
+              a.reviewedAt || a.createdAt || 0
+            ).getTime()
         )[0];
 
-      const rate = amountOf(project.budgetAmount ?? project.budget);
+      const rate = amountOf(
+        project.budgetAmount ?? project.budget
+      );
+
       const hours = Number(latestApproved?.hours || 0);
+
       const base =
         project.paymentType === "hourly"
-          ? rate * (Number.isFinite(hours) && hours > 0 ? hours : 0)
+          ? rate *
+            (Number.isFinite(hours) && hours > 0 ? hours : 0)
           : rate;
 
-      // Freelancer penalty is based on the actual submission timestamp,
-      // not the date on which the client reviews or approves the work.
       const submissionDaysLate = getSubmissionLateDays(
         project.deadline,
         latestApproved?.createdAt
@@ -1404,7 +1103,9 @@ export function GigNovaProvider({ children }) {
         Math.round(
           Math.min(
             base * FREELANCER_PENALTY_CAP,
-            base * FREELANCER_LATE_RATE_PER_DAY * submissionDaysLate
+            base *
+              FREELANCER_LATE_RATE_PER_DAY *
+              submissionDaysLate
           ) * 100
         ) / 100;
 
@@ -1413,9 +1114,10 @@ export function GigNovaProvider({ children }) {
         Math.round((base - submissionPenalty) * 100) / 100
       );
 
-      // Client late fee starts after the payment due timestamp, which is
-      // created when the client approves the work.
-      const paymentDaysLate = getPaymentLateDays(project.paymentDueAt);
+      const paymentDaysLate = getPaymentLateDays(
+        project.paymentDueAt
+      );
+
       const lateFee =
         Math.round(
           Math.min(
@@ -1434,7 +1136,10 @@ export function GigNovaProvider({ children }) {
         submissionPenalty,
         submissionDaysLate,
         freelancerPayout,
-        currency: project.currency || project.budgetCurrency || "INR",
+        currency:
+          project.currency ||
+          project.budgetCurrency ||
+          "INR",
         total,
         dueAt: project.paymentDueAt || null,
         projectDeadline: project.deadline || null,
@@ -1444,55 +1149,28 @@ export function GigNovaProvider({ children }) {
     [projects, submissions]
   );
 
-  // DEMO CLIENT PAYMENT
+  // OLD DEMO PAYMENT - KEPT FOR BACKWARD COMPATIBILITY
   const payForProject = useCallback(
-    (
-      projectId,
-      method
-    ) => {
+    (projectId, method) => {
       if (!user) {
-        throw new Error(
-          "Please log in first."
-        );
+        throw new Error("Please log in first.");
       }
 
-      if (
-        ![
-          "upi",
-          "netbanking",
-          "card",
-        ].includes(method)
-      ) {
-        throw new Error(
-          "Invalid demo payment method."
-        );
+      if (!["upi", "netbanking", "card"].includes(method)) {
+        throw new Error("Invalid demo payment method.");
       }
 
-      const project =
-        projects.find(
-          (x) =>
-            sameId(
-              x.id,
-              projectId
-            )
-        );
+      const project = projects.find((x) =>
+        sameId(x.id, projectId)
+      );
 
-      if (
-        !project ||
-        !isClientFor(
-          project,
-          user
-        )
-      ) {
+      if (!project || !isClientFor(project, user)) {
         throw new Error(
           "Only the client can record a demo payment."
         );
       }
 
-      if (
-        project.status !==
-        "completed"
-      ) {
+      if (project.status !== "completed") {
         throw new Error(
           "Client must approve submitted work first."
         );
@@ -1501,284 +1179,586 @@ export function GigNovaProvider({ children }) {
       if (
         payments.some(
           (x) =>
-            sameId(
-              x.projectId,
-              projectId
-            )
+            sameId(x.projectId, projectId) &&
+            x.status === "paid"
         )
       ) {
         throw new Error(
-          "Demo payment already recorded."
+          "Payment already recorded for this project."
         );
       }
 
-      const quote =
-        getPaymentQuote(
-          projectId
-        );
+      const quote = getPaymentQuote(projectId);
 
-      if (
-        !quote ||
-        quote.base <= 0
-      ) {
-        throw new Error(
-          "Invalid payment amount."
-        );
+      if (!quote || quote.base <= 0) {
+        throw new Error("Invalid payment amount.");
       }
 
       const record = {
-        id:
-          `demo-payment-${project.id}`,
-        projectId:
-          project.id,
-        amount:
-          quote.total,
+        id: `demo-payment-${project.id}`,
+        projectId: project.id,
+        amount: quote.total,
         currency: quote.currency,
-        baseAmount:
-          quote.base,
-        lateFee:
-          quote.lateFee,
-        daysLate:
-          quote.daysLate,
-        paymentDaysLate:
-          quote.paymentDaysLate,
-        submissionPenalty:
-          quote.submissionPenalty,
-        submissionDaysLate:
-          quote.submissionDaysLate,
-        freelancerPayout:
-          quote.freelancerPayout,
-        projectDeadline:
-          quote.projectDeadline,
-        submittedAt:
-          quote.submittedAt,
+        baseAmount: quote.base,
+        lateFee: quote.lateFee,
+        daysLate: quote.daysLate,
+        paymentDaysLate: quote.paymentDaysLate,
+        submissionPenalty: quote.submissionPenalty,
+        submissionDaysLate: quote.submissionDaysLate,
+        freelancerPayout: quote.freelancerPayout,
+        projectDeadline: quote.projectDeadline,
+        submittedAt: quote.submittedAt,
         status: "paid",
         method,
-        paidAt:
-          new Date().toISOString(),
-        payoutStatus:
-          "pending",
-        clientId:
-          project.clientId,
-        freelancerId:
-          project.freelancerId,
-        freelancerEmail:
-          project.freelancerEmail,
+        paymentProvider: "demo",
+        paymentMode: "local",
+        paidAt: new Date().toISOString(),
+        payoutStatus: "pending",
+        clientId: project.clientId,
+        freelancerId: project.freelancerId,
+        freelancerEmail: project.freelancerEmail,
       };
 
-      setPayments(
-        (current) =>
-          current.some(
-            (x) =>
-              sameId(
-                x.projectId,
-                projectId
-              )
-          )
-            ? current
-            : [
-                record,
-                ...current,
-              ]
+      setPayments((current) =>
+        current.some(
+          (x) =>
+            sameId(x.projectId, projectId) &&
+            x.status === "paid"
+        )
+          ? current
+          : [record, ...current]
       );
 
       return record;
     },
-    [
-      user,
-      projects,
-      payments,
-      getPaymentQuote,
-    ]
+    [user, projects, payments, getPaymentQuote]
   );
 
-  // DEMO FREELANCER PAYOUT
-  const requestDemoPayout =
-    useCallback(
-      (projectId) => {
-        if (!user) {
-          throw new Error(
-            "Please log in first."
-          );
-        }
+  // MOCK PAYMENT GATEWAY - MYSQL VERIFIED PAYMENT
+  const recordGatewayPayment = useCallback(
+    (projectId, gatewayPayment) => {
+      if (!user) {
+        throw new Error("Please log in first.");
+      }
 
-        const project =
-          projects.find(
-            (x) =>
-              sameId(
-                x.id,
-                projectId
-              )
-          );
+      const project = projects.find((item) =>
+        sameId(item.id, projectId)
+      );
 
-        if (
-          !project ||
-          !isFreelancerFor(
-            project,
-            user
-          )
-        ) {
-          throw new Error(
-            "Only the assigned freelancer can record this demo payout."
-          );
-        }
-
-        if (
-          project.status !==
-          "completed"
-        ) {
-          throw new Error(
-            "Project must be completed first."
-          );
-        }
-
-        const payment =
-          payments.find(
-            (x) =>
-              sameId(
-                x.projectId,
-                projectId
-              ) &&
-              x.status ===
-                "paid"
-          );
-
-        if (!payment) {
-          throw new Error(
-            "Client demo payment is not recorded yet."
-          );
-        }
-
-        if (
-          payment.payoutStatus ===
-          "paid"
-        ) {
-          throw new Error(
-            "Demo payout already recorded."
-          );
-        }
-
-        setPayments(
-          (current) =>
-            current.map(
-              (x) =>
-                sameId(
-                  x.projectId,
-                  projectId
-                )
-                  ? {
-                      ...x,
-                      payoutStatus:
-                        "paid",
-                      payoutAt:
-                        new Date().toISOString(),
-                    }
-                  : x
-            )
+      if (!project || !isClientFor(project, user)) {
+        throw new Error(
+          "Only the project client can record this payment."
         );
-      },
-      [
-        user,
-        projects,
-        payments,
-      ]
-    );
+      }
 
-  // NOTIFICATIONS: derived from existing records; read state is account-specific.
-  const notificationUserKey = cleanEmail(user?.email) || String(user?.id ?? "");
+      if (project.status !== "completed") {
+        throw new Error(
+          "Client must approve submitted work first."
+        );
+      }
+
+      const paymentId =
+        gatewayPayment?.razorpayPaymentId ||
+        gatewayPayment?.paymentId;
+
+      const orderId =
+        gatewayPayment?.razorpayOrderId ||
+        gatewayPayment?.orderId;
+
+      if (!paymentId || !orderId) {
+        throw new Error(
+          "Verified mock payment details are missing."
+        );
+      }
+
+      if (
+        gatewayPayment.status !== "paid" ||
+        gatewayPayment.paymentProvider !== "mock"
+      ) {
+        throw new Error(
+          "Only a successful Mock Gateway payment can be recorded."
+        );
+      }
+
+      if (
+        payments.some(
+          (item) =>
+            sameId(item.projectId, projectId) &&
+            item.status === "paid"
+        )
+      ) {
+        throw new Error(
+          "Payment is already recorded for this project."
+        );
+      }
+
+      const quote = getPaymentQuote(projectId);
+
+      if (!quote || quote.base <= 0) {
+        throw new Error(
+          "Unable to calculate the project payment."
+        );
+      }
+
+      const record = {
+        id: `mock-${paymentId}`,
+        projectId: project.id,
+        transactionId:
+          gatewayPayment.transactionId || `GN-${paymentId}`,
+
+        amount: Number(gatewayPayment.amount ?? quote.total),
+        currency:
+          gatewayPayment.currency ||
+          quote.currency ||
+          "INR",
+
+        baseAmount: Number(gatewayPayment.base ?? quote.base),
+        lateFee: Number(gatewayPayment.lateFee ?? quote.lateFee),
+        daysLate: Number(
+          gatewayPayment.paymentDaysLate ?? quote.paymentDaysLate
+        ),
+        paymentDaysLate: Number(
+          gatewayPayment.paymentDaysLate ?? quote.paymentDaysLate
+        ),
+        submissionPenalty: Number(
+          gatewayPayment.submissionPenalty ??
+          quote.submissionPenalty
+        ),
+        submissionDaysLate: Number(
+          gatewayPayment.submissionDaysLate ??
+          quote.submissionDaysLate
+        ),
+        freelancerPayout: Number(
+          gatewayPayment.freelancerPayout ??
+          quote.freelancerPayout
+        ),
+
+        projectDeadline:
+          gatewayPayment.projectDeadline ||
+          quote.projectDeadline,
+
+        submittedAt:
+          gatewayPayment.submittedAt ||
+          quote.submittedAt,
+
+        status: "paid",
+        method: gatewayPayment.method || "mock",
+        paymentProvider: "mock",
+        paymentMode: "simulation",
+
+        gatewayPaymentId: paymentId,
+        gatewayOrderId: orderId,
+
+        razorpayPaymentId: paymentId,
+        razorpayOrderId: orderId,
+
+        paidAt:
+          gatewayPayment.createdAt ||
+          new Date().toISOString(),
+
+        payoutStatus: "pending",
+
+        clientId: project.clientId,
+        freelancerId: project.freelancerId,
+        freelancerEmail: project.freelancerEmail,
+      };
+
+      setPayments((current) => {
+        const alreadyExists = current.some(
+          (item) =>
+            sameId(item.projectId, projectId) &&
+            item.status === "paid"
+        );
+
+        return alreadyExists
+          ? current
+          : [record, ...current];
+      });
+
+      return record;
+    },
+    [user, projects, payments, getPaymentQuote]
+  );
+
+  // FETCH MYSQL PAYMENT HISTORY
+  const refreshPayments = useCallback(async () => {
+    if (!user) return [];
+
+    const userKey = cleanEmail(user.email || user.id);
+
+    if (!userKey) return [];
+
+    try {
+      const response = await fetch(
+        `${API_BASE}/api/payments?userKey=${encodeURIComponent(userKey)}`
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          data.error || "Unable to load payment history."
+        );
+      }
+
+      const databasePayments = Array.isArray(data.payments)
+        ? data.payments
+        : [];
+
+      setPayments((current) => {
+        const merged = [...databasePayments];
+
+        current.forEach((localPayment) => {
+          const exists = merged.some(
+            (dbPayment) =>
+              sameId(
+                dbPayment.razorpayPaymentId,
+                localPayment.gatewayPaymentId ||
+                  localPayment.razorpayPaymentId
+              ) ||
+              sameId(dbPayment.id, localPayment.id)
+          );
+
+          if (!exists) {
+            merged.push(localPayment);
+          }
+        });
+
+        return merged;
+      });
+
+      return databasePayments;
+    } catch (error) {
+      console.error("Payment history fetch failed:", error);
+      throw error;
+    }
+  }, [user]);
+
+  // DEMO FREELANCER PAYOUT
+  const requestDemoPayout = useCallback(
+    (projectId) => {
+      if (!user) {
+        throw new Error("Please log in first.");
+      }
+
+      const project = projects.find((x) =>
+        sameId(x.id, projectId)
+      );
+
+      if (!project || !isFreelancerFor(project, user)) {
+        throw new Error(
+          "Only the assigned freelancer can record this demo payout."
+        );
+      }
+
+      if (project.status !== "completed") {
+        throw new Error("Project must be completed first.");
+      }
+
+      const payment = payments.find(
+        (x) =>
+          sameId(x.projectId, projectId) &&
+          x.status === "paid"
+      );
+
+      if (!payment) {
+        throw new Error(
+          "Client payment is not recorded yet."
+        );
+      }
+
+      if (payment.payoutStatus === "paid") {
+        throw new Error("Demo payout already recorded.");
+      }
+
+      setPayments((current) =>
+        current.map((x) =>
+          sameId(x.projectId, projectId)
+            ? {
+                ...x,
+                payoutStatus: "paid",
+                payoutAt: new Date().toISOString(),
+              }
+            : x
+        )
+      );
+    },
+    [user, projects, payments]
+  );
+
+  // NOTIFICATIONS
+  const notificationUserKey =
+    cleanEmail(user?.email) ||
+    String(user?.id ?? "");
+
   const [readByAccount, setReadByAccount] = useState(() =>
     readStorage("gignovaNotificationReadByAccount", {})
   );
 
   const notifications = useMemo(() => {
     if (!user || !notificationUserKey) return [];
+
     const items = [];
-    const add = (type, id, title, description, date, link) => {
-      items.push({ id: `${type}:${id}`, type, title, description,
-        createdAt: date || null, link });
+
+    const add = (
+      type,
+      id,
+      title,
+      description,
+      date,
+      link
+    ) => {
+      items.push({
+        id: `${type}:${id}`,
+        type,
+        title,
+        description,
+        createdAt: date || null,
+        link,
+      });
     };
-    const mine = (id, email) => sameId(id, user.id) ||
-      sameId(id, user.email) || (email && sameId(email, user.email));
+
+    const mine = (id, email) =>
+      sameId(id, user.id) ||
+      sameId(id, user.email) ||
+      (email && sameId(email, user.email));
 
     proposals.forEach((p) => {
       const gig = gigs.find((g) => sameId(g.id, p.gigId));
+
       const client = gig && mine(gig.ownerId, gig.ownerEmail);
       const freelancer = mine(p.freelancerId, p.freelancerEmail);
-      if (client && !freelancer) add("proposal", p.id,
-        "New proposal received", `${p.freelancerName || "A freelancer"} applied to ${p.gigTitle || gig.title || "your gig"}.`,
-        p.createdAt || p.submittedAt, "/dashboard");
-      if (freelancer && ["accepted", "rejected"].includes(p.status))
-        add("proposal-status", `${p.id}:${p.status}`,
-          `Proposal ${p.status}`, `Your proposal for ${p.gigTitle || gig?.title || "a gig"} was ${p.status}.`,
-          p.updatedAt || p.respondedAt || p.createdAt, "/dashboard");
+
+      if (client && !freelancer) {
+        add(
+          "proposal",
+          p.id,
+          "New proposal received",
+          `${p.freelancerName || "A freelancer"} applied to ${
+            p.gigTitle || gig.title || "your gig"
+          }.`,
+          p.createdAt || p.submittedAt,
+          "/dashboard"
+        );
+      }
+
+      if (
+        freelancer &&
+        ["accepted", "rejected"].includes(p.status)
+      ) {
+        add(
+          "proposal-status",
+          `${p.id}:${p.status}`,
+          `Proposal ${p.status}`,
+          `Your proposal for ${
+            p.gigTitle || gig?.title || "a gig"
+          } was ${p.status}.`,
+          p.updatedAt || p.respondedAt || p.createdAt,
+          "/dashboard"
+        );
+      }
     });
+
     invitations.forEach((inv) => {
-      if (sameId(inv.freelancerEmail, user.email))
-        add("invitation", inv.id, "Project invitation",
-          `${inv.clientName || "A client"} invited you to ${inv.title || "a project"}.`,
-          inv.createdAt, "/invitations");
-      if (mine(inv.clientId, inv.clientEmail) && inv.status !== "pending")
-        add("invitation-response", `${inv.id}:${inv.status}`,
-          `Invitation ${inv.status}`, `${inv.freelancerName || "Freelancer"} ${inv.status} your invitation.`,
-          inv.respondedAt || inv.createdAt, "/invitations");
+      if (sameId(inv.freelancerEmail, user.email)) {
+        add(
+          "invitation",
+          inv.id,
+          "Project invitation",
+          `${inv.clientName || "A client"} invited you to ${
+            inv.title || "a project"
+          }.`,
+          inv.createdAt,
+          "/invitations"
+        );
+      }
+
+      if (
+        mine(inv.clientId, inv.clientEmail) &&
+        inv.status !== "pending"
+      ) {
+        add(
+          "invitation-response",
+          `${inv.id}:${inv.status}`,
+          `Invitation ${inv.status}`,
+          `${inv.freelancerName || "Freelancer"} ${
+            inv.status
+          } your invitation.`,
+          inv.respondedAt || inv.createdAt,
+          "/invitations"
+        );
+      }
     });
+
     projects.forEach((project) => {
       const client = mine(project.clientId, project.clientEmail);
-      const freelancer = mine(project.freelancerId, project.freelancerEmail);
+      const freelancer = mine(
+        project.freelancerId,
+        project.freelancerEmail
+      );
+
       if (!client && !freelancer) return;
-      if (freelancer && project.startedAt)
-        add("project-start", project.id, "Project started", project.title || "Project started",
-          project.startedAt, "/projects");
-      if (client && project.submittedAt)
-        add("project-submitted", `${project.id}:${project.submittedAt}`,
-          "Work submitted for review", project.title || "Review the submitted work",
-          project.submittedAt, "/projects");
-      if (freelancer && project.completedAt)
-        add("project-completed", project.id, "Work approved",
-          project.title || "Project completed", project.completedAt, "/projects");
+
+      if (freelancer && project.startedAt) {
+        add(
+          "project-start",
+          project.id,
+          "Project started",
+          project.title || "Project started",
+          project.startedAt,
+          "/projects"
+        );
+      }
+
+      if (client && project.submittedAt) {
+        add(
+          "project-submitted",
+          `${project.id}:${project.submittedAt}`,
+          "Work submitted for review",
+          project.title || "Review the submitted work",
+          project.submittedAt,
+          "/projects"
+        );
+      }
+
+      if (freelancer && project.completedAt) {
+        add(
+          "project-completed",
+          project.id,
+          "Work approved",
+          project.title || "Project completed",
+          project.completedAt,
+          "/projects"
+        );
+      }
     });
+
     submissions.forEach((submission) => {
-      const project = projects.find((p) => sameId(p.id, submission.projectId));
+      const project = projects.find((p) =>
+        sameId(p.id, submission.projectId)
+      );
+
       if (!project) return;
-      if (mine(project.freelancerId, project.freelancerEmail) &&
-          submission.status === "changes_requested")
-        add("changes", submission.id, "Changes requested",
-          submission.feedback || `Client requested changes to ${project.title}.`,
-          submission.reviewedAt || submission.createdAt, "/projects");
+
+      if (
+        mine(project.freelancerId, project.freelancerEmail) &&
+        submission.status === "changes_requested"
+      ) {
+        add(
+          "changes",
+          submission.id,
+          "Changes requested",
+          submission.feedback ||
+            `Client requested changes to ${project.title}.`,
+          submission.reviewedAt || submission.createdAt,
+          "/projects"
+        );
+      }
     });
+
     payments.forEach((payment) => {
-      const project = projects.find((p) => sameId(p.id, payment.projectId));
+      const project = projects.find((p) =>
+        sameId(p.id, payment.projectId)
+      );
+
       if (!project) return;
-      if ((mine(project.clientId, project.clientEmail) ||
-          mine(project.freelancerId, project.freelancerEmail)) && payment.status === "paid")
-        add("payment", payment.id || payment.projectId, "Demo payment recorded",
-          `Demo payment for ${project.title || "project"} was recorded.`,
-          payment.paidAt, "/payments");
-      if (mine(project.freelancerId, project.freelancerEmail) &&
-          payment.payoutStatus === "paid")
-        add("payout", payment.id || payment.projectId, "Demo payout recorded",
-          `Demo payout for ${project.title || "project"} was recorded.`,
-          payment.payoutAt || payment.paidAt, "/earnings");
+
+      if (
+        (
+          mine(project.clientId, project.clientEmail) ||
+          mine(project.freelancerId, project.freelancerEmail)
+        ) &&
+        payment.status === "paid"
+      ) {
+        add(
+          "payment",
+          payment.id || payment.projectId,
+          "Payment recorded",
+          `Payment for ${project.title || "project"} was recorded.`,
+          payment.paidAt || payment.createdAt,
+          "/payments"
+        );
+      }
+
+      if (
+        mine(project.freelancerId, project.freelancerEmail) &&
+        payment.payoutStatus === "paid"
+      ) {
+        add(
+          "payout",
+          payment.id || payment.projectId,
+          "Demo payout recorded",
+          `Payout for ${project.title || "project"} was recorded.`,
+          payment.payoutAt || payment.paidAt,
+          "/earnings"
+        );
+      }
     });
-    return items.sort((a, b) =>
-      (Date.parse(b.createdAt || "") || 0) - (Date.parse(a.createdAt || "") || 0));
-  }, [user, notificationUserKey, gigs, proposals, projects, submissions, invitations, payments]);
+
+    return items.sort(
+      (a, b) =>
+        (Date.parse(b.createdAt || "") || 0) -
+        (Date.parse(a.createdAt || "") || 0)
+    );
+  }, [
+    user,
+    notificationUserKey,
+    gigs,
+    proposals,
+    projects,
+    submissions,
+    invitations,
+    payments,
+  ]);
 
   const readIds = readByAccount[notificationUserKey] || [];
-  const unreadCount = notifications.filter((n) => !readIds.includes(n.id)).length;
-  const updateRead = useCallback((ids) => {
-    if (!notificationUserKey) return;
-    setReadByAccount((previous) => {
-      const next = { ...previous,
-        [notificationUserKey]: Array.from(new Set([...(previous[notificationUserKey] || []), ...ids])) };
-      try { localStorage.setItem("gignovaNotificationReadByAccount", JSON.stringify(next)); }
-      catch (error) { console.error("Unable to save notification state:", error); }
-      return next;
-    });
-  }, [notificationUserKey]);
-  const markNotificationRead = useCallback((id) => updateRead([id]), [updateRead]);
-  const markAllNotificationsRead = useCallback(() =>
-    updateRead(notifications.map((n) => n.id)), [notifications, updateRead]);
+
+  const unreadCount = notifications.filter(
+    (n) => !readIds.includes(n.id)
+  ).length;
+
+  const updateRead = useCallback(
+    (ids) => {
+      if (!notificationUserKey) return;
+
+      setReadByAccount((previous) => {
+        const next = {
+          ...previous,
+          [notificationUserKey]: Array.from(
+            new Set([
+              ...(previous[notificationUserKey] || []),
+              ...ids,
+            ])
+          ),
+        };
+
+        try {
+          localStorage.setItem(
+            "gignovaNotificationReadByAccount",
+            JSON.stringify(next)
+          );
+        } catch (error) {
+          console.error(
+            "Unable to save notification state:",
+            error
+          );
+        }
+
+        return next;
+      });
+    },
+    [notificationUserKey]
+  );
+
+  const markNotificationRead = useCallback(
+    (id) => updateRead([id]),
+    [updateRead]
+  );
+
+  const markAllNotificationsRead = useCallback(
+    () => updateRead(notifications.map((n) => n.id)),
+    [notifications, updateRead]
+  );
 
   // CONTEXT VALUES
   const value = {
@@ -1794,25 +1774,11 @@ export function GigNovaProvider({ children }) {
     proposals,
     addProposal,
 
-    acceptProposal: (
-      gigId,
-      proposalId
-    ) =>
-      updateProposalStatus(
-        gigId,
-        proposalId,
-        "accepted"
-      ),
+    acceptProposal: (gigId, proposalId) =>
+      updateProposalStatus(gigId, proposalId, "accepted"),
 
-    rejectProposal: (
-      gigId,
-      proposalId
-    ) =>
-      updateProposalStatus(
-        gigId,
-        proposalId,
-        "rejected"
-      ),
+    rejectProposal: (gigId, proposalId) =>
+      updateProposalStatus(gigId, proposalId, "rejected"),
 
     projects,
     updateProjectStatus,
@@ -1828,18 +1794,20 @@ export function GigNovaProvider({ children }) {
 
     payments,
     payForProject,
+    recordGatewayPayment,
+    refreshPayments,
     requestDemoPayout,
 
     submissions,
     submitWork,
     reviewWork,
-
-    // IMPORTANT FIX
     approveWork,
     requestChanges,
 
     getPaymentQuote,
+
     storageError,
+
     notifications,
     unreadCount,
     readNotificationIds: readIds,
@@ -1848,19 +1816,14 @@ export function GigNovaProvider({ children }) {
   };
 
   return (
-    <GigNovaContext.Provider
-      value={value}
-    >
+    <GigNovaContext.Provider value={value}>
       {children}
     </GigNovaContext.Provider>
   );
 }
 
 export function useGigNova() {
-  const context =
-    useContext(
-      GigNovaContext
-    );
+  const context = useContext(GigNovaContext);
 
   if (!context) {
     throw new Error(
