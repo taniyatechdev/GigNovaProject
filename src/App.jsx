@@ -1,37 +1,41 @@
 
-import React from "react";
+import React, { lazy, Suspense, useEffect, useState } from "react";
 import {
   Routes,
   Route,
   Navigate,
   useNavigate,
   useParams,
+  useLocation
 } from "react-router-dom";
 
 import Navbar from "./Navbar";
-import Home from "./Home";
-import BrowseGigs from "./BrowseGigs";
-import PostGig from "./PostGig";
-import About from "./About";
-import Contact from "./Contact";
-import Login from "./Login";
-import Signup from "./signup";
-import Dashboard from "./Dashboard";
-import Profile from "./MyProfile";
-import Projects from "./Projects";
-import Reviews from "./Reviews";
-import Chat from "./Chat";
-import FindFreelancers from "./FindFreelancers";
-import Invitations from "./Invitations";
-import PaymentCenter from "./PaymentCenter";
-import FreelancerEarnings from "./FreelancerEarnings";
-import Notifications from "./Notifications";
 import ProtectedRoute from "./ProtectedRoute";
-import GigDetailsRoute from "./GigDetailsRoute";
-import SavedGigs from "./SavedGigs";
-import NotFound from "./NotFound";
-
 import { useGigNova } from "./context/GigNovaContext";
+
+// Lazy-loaded pages
+const Home = lazy(() => import("./Home"));
+const BrowseGigs = lazy(() => import("./BrowseGigs"));
+const PostGig = lazy(() => import("./PostGig"));
+const About = lazy(() => import("./About"));
+const Contact = lazy(() => import("./Contact"));
+const Login = lazy(() => import("./Login"));
+const Signup = lazy(() => import("./signup"));
+const Dashboard = lazy(() => import("./Dashboard"));
+const Profile = lazy(() => import("./MyProfile"));
+const Projects = lazy(() => import("./Projects"));
+const Reviews = lazy(() => import("./Reviews"));
+const Chat = lazy(() => import("./Chat"));
+const FindFreelancers = lazy(() => import("./FindFreelancers"));
+const Invitations = lazy(() => import("./Invitations"));
+const PaymentCenter = lazy(() => import("./PaymentCenter"));
+const FreelancerEarnings = lazy(() => import("./FreelancerEarnings"));
+const Notifications = lazy(() => import("./Notifications"));
+const GigDetailsRoute = lazy(() => import("./GigDetailsRoute"));
+const SavedGigs = lazy(() => import("./SavedGigs"));
+const NotFound = lazy(() => import("./NotFound"));
+const AdminRoute = lazy(() => import("./AdminRoute"));
+const SupportChat = lazy(() => import("./SupportChat"));
 
 const sameId = (a, b) =>
   a != null &&
@@ -61,11 +65,28 @@ const PAGE_PATHS = {
   profile: "/profile",
   projects: "/projects",
   reviews: "/reviews",
-  "project-chat": "/projects",
+  "project-chat": "/projects"
 };
+
+function PageLoader() {
+  return (
+    <main
+      style={{
+        minHeight: "60vh",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        fontSize: "18px"
+      }}
+    >
+      Loading page...
+    </main>
+  );
+}
 
 export default function App() {
   const navigate = useNavigate();
+  const location = useLocation();
 
   const {
     user,
@@ -82,41 +103,57 @@ export default function App() {
     updateProjectStatus,
     reviews = [],
     addReview,
-    storageError,
+    storageError
   } = useGigNova();
 
+
+  const [logoutPending, setLogoutPending] = useState(false);
+
+useEffect(() => {
+  if (!logoutPending || location.pathname !== "/") return;
+
+  logoutUser();
+  setLogoutPending(false);
+}, [logoutPending, location.pathname, logoutUser]);
+
+  // Navigation connection for Navbar and other pages
   const setPage = (page) => {
     if (typeof page !== "string") return;
 
     navigate(
       PAGE_PATHS[page] ||
-        (page.startsWith("/") ? page : "/")
+      (page.startsWith("/") ? page : "/")
     );
   };
 
+  // Login connection
   const handleLogin = (loggedInUser) => {
     setUser(loggedInUser);
     navigate("/dashboard");
   };
 
+  // Logout connection
   const handleLogout = () => {
-    logoutUser();
-    navigate("/");
-  };
+  setLogoutPending(true);
+  navigate("/", { replace: true });
+};
 
+  // Add gig connection
   const handleAddGig = async (gig) => {
     if (!String(gig?.title || "").trim()) return;
     await addGig(gig);
   };
 
+  // Gig details navigation
   const handleViewGig = (gig) => {
     if (gig?.id == null) return;
 
     navigate(`/gigs/${encodeURIComponent(gig.id)}`, {
-      state: { gig },
+      state: { gig }
     });
   };
 
+  // Project chat navigation
   const openProjectChat = (project) => {
     if (project?.id == null) return;
 
@@ -129,8 +166,12 @@ export default function App() {
     <ProtectedRoute>{element}</ProtectedRoute>
   );
 
+  const isAdminRoute =
+    location.pathname.startsWith("/admin");
+
   return (
     <>
+      {/* Navbar keeps its original working props */}
       <Navbar
         setPage={setPage}
         user={user}
@@ -144,223 +185,246 @@ export default function App() {
           style={{
             padding: "12px 6%",
             background: "#fff3e0",
-            color: "#8a4b08",
+            color: "#8a4b08"
           }}
         >
           {String(storageError)}
         </div>
       )}
 
-      <Routes>
-        {/* PUBLIC PAGES */}
-
-        <Route
-          path="/"
-          element={
-            <Home
-              setPage={setPage}
-              onViewGig={handleViewGig}
-            />
-          }
-        />
-
-        <Route
-          path="/browse"
-          element={
-            <BrowseGigs
-              gigs={gigs.filter(
-                (gig) =>
-                  !gig.status ||
-                  String(gig.status).toLowerCase() === "open"
-              )}
-              onView={handleViewGig}
-              onViewGig={handleViewGig}
-            />
-          }
-        />
-
-        <Route
-          path="/gigs/:gigId"
-          element={<GigDetailsRoute />}
-        />
-
-        <Route
-          path="/saved"
-          element={<SavedGigs />}
-        />
-
-        <Route
-          path="/freelancers"
-          element={
-            <FindFreelancers
-              proposals={proposals}
-              projects={projects}
-              reviews={reviews}
-            />
-          }
-        />
-
-        <Route
-          path="/login"
-          element={
-            user ? (
-              <Navigate to="/dashboard" replace />
-            ) : (
-              <Login
-                onNavigate={setPage}
-                onLoginSuccess={handleLogin}
+      {/* Page loading boundary */}
+      <Suspense fallback={<PageLoader />}>
+        <Routes>
+          <Route
+            path="/"
+            element={
+              <Home
+                setPage={setPage}
+                onViewGig={handleViewGig}
               />
-            )
-          }
-        />
+            }
+          />
 
-        <Route
-          path="/signup"
-          element={
-            user ? (
-              <Navigate to="/dashboard" replace />
-            ) : (
-              <Signup onNavigate={setPage} />
-            )
-          }
-        />
+          <Route
+            path="/browse"
+            element={
+              <BrowseGigs
+                gigs={gigs.filter(
+                  (g) =>
+                    !g.status ||
+                    String(g.status).toLowerCase() === "open"
+                )}
+                onView={handleViewGig}
+                onViewGig={handleViewGig}
+              />
+            }
+          />
 
-        <Route
-          path="/about"
-          element={<About setPage={setPage} />}
-        />
+          <Route
+            path="/gigs/:gigId"
+            element={<GigDetailsRoute />}
+          />
 
-        <Route
-          path="/contact"
-          element={<Contact />}
-        />
+          <Route
+            path="/saved"
+            element={<SavedGigs />}
+          />
 
-        {/* PROTECTED PAGES */}
+          <Route
+            path="/freelancers"
+            element={
+              <FindFreelancers
+                proposals={proposals}
+                projects={projects}
+                reviews={reviews}
+              />
+            }
+          />
 
-        <Route
-          path="/post"
-          element={protect(
-            <PostGig onAddGig={handleAddGig} />
-          )}
-        />
+          <Route
+            path="/login"
+            element={
+              user ? (
+                <Navigate to="/dashboard" replace />
+              ) : (
+                <Login
+                  onNavigate={setPage}
+                  onLoginSuccess={handleLogin}
+                />
+              )
+            }
+          />
 
-        <Route
-          path="/dashboard"
-          element={protect(
-            <Dashboard
-              user={user}
-              gigs={gigs}
-              proposals={proposals}
-              projects={projects}
-              reviews={reviews}
-              onDeleteGig={deleteGig}
-              onAcceptProposal={acceptProposal}
-              onRejectProposal={rejectProposal}
-              onViewGig={handleViewGig}
-              setPage={setPage}
-              onOpenProjects={() => navigate("/projects")}
-              onOpenPayments={() => navigate("/payments")}
-            />
-          )}
-        />
+          <Route
+            path="/signup"
+            element={
+              user ? (
+                <Navigate to="/dashboard" replace />
+              ) : (
+                <Signup onNavigate={setPage} />
+              )
+            }
+          />
 
-        <Route
-          path="/profile"
-          element={protect(
-            <Profile
-              user={user}
-              reviews={reviews}
-              setPage={setPage}
-            />
-          )}
-        />
+          <Route
+            path="/about"
+            element={<About setPage={setPage} />}
+          />
 
-        <Route
-          path="/projects"
-          element={protect(
-            <Projects
-              user={user}
-              projects={projects}
-              gigs={gigs}
-              proposals={proposals}
-              onUpdateStatus={updateProjectStatus}
-              onOpenChat={openProjectChat}
-            />
-          )}
-        />
+          <Route
+            path="/contact"
+            element={<Contact />}
+          />
 
-        <Route
-          path="/reviews"
-          element={protect(
-            <Reviews
-              user={user}
-              projects={projects}
-              reviews={reviews}
-              onAddReview={addReview}
-            />
-          )}
-        />
+          <Route
+            path="/post"
+            element={
+              protect(
+                <PostGig onAddGig={handleAddGig} />
+              )
+            }
+          />
 
-        <Route
-          path="/invitations"
-          element={protect(
-            <Invitations setPage={setPage} />
-          )}
-        />
+          <Route
+            path="/dashboard"
+            element={
+              protect(
+                <Dashboard
+                  user={user}
+                  gigs={gigs}
+                  proposals={proposals}
+                  projects={projects}
+                  reviews={reviews}
+                  onDeleteGig={deleteGig}
+                  onAcceptProposal={acceptProposal}
+                  onRejectProposal={rejectProposal}
+                  onViewGig={handleViewGig}
+                  setPage={setPage}
+                  onOpenProjects={() => navigate("/projects")}
+                  onOpenPayments={() => navigate("/payments")}
+                />
+              )
+            }
+          />
 
-        <Route
-          path="/notifications"
-          element={protect(
-            <Notifications setPage={setPage} />
-          )}
-        />
+          <Route
+            path="/profile"
+            element={
+              protect(
+                <Profile
+                  user={user}
+                  reviews={reviews}
+                  setPage={setPage}
+                />
+              )
+            }
+          />
 
-        {/* PAYMENTS AND EARNINGS */}
+          <Route
+            path="/projects"
+            element={
+              protect(
+                <Projects
+                  user={user}
+                  projects={projects}
+                  gigs={gigs}
+                  proposals={proposals}
+                  onUpdateStatus={updateProjectStatus}
+                  onOpenChat={openProjectChat}
+                />
+              )
+            }
+          />
 
-        <Route
-          path="/payments"
-          element={protect(
-            <PaymentCenter
-              user={user}
-              projects={projects}
-            />
-          )}
-        />
+          <Route
+            path="/reviews"
+            element={
+              protect(
+                <Reviews
+                  user={user}
+                  projects={projects}
+                  reviews={reviews}
+                  onAddReview={addReview}
+                />
+              )
+            }
+          />
 
-        <Route
-          path="/earnings"
-          element={protect(<FreelancerEarnings />)}
-        />
+          <Route
+            path="/invitations"
+            element={
+              protect(
+                <Invitations setPage={setPage} />
+              )
+            }
+          />
 
-        {/* PROJECT CHAT */}
+          <Route
+            path="/notifications"
+            element={
+              protect(
+                <Notifications setPage={setPage} />
+              )
+            }
+          />
 
-        <Route
-          path="/project-chat/:projectId"
-          element={protect(
-            <ProjectChatRoute
-              user={user}
-              gigs={gigs}
-              proposals={proposals}
-              projects={projects}
-            />
-          )}
-        />
+          <Route
+            path="/payments"
+            element={
+              protect(
+                <PaymentCenter
+                  user={user}
+                  projects={projects}
+                />
+              )
+            }
+          />
 
-        <Route
-          path="/project-chat"
-          element={<Navigate to="/projects" replace />}
-        />
+          <Route
+            path="/earnings"
+            element={
+              protect(<FreelancerEarnings />)
+            }
+          />
 
-        {/* 404 PAGE - KEEP THIS LAST */}
+          <Route
+            path="/project-chat/:projectId"
+            element={
+              protect(
+                <ProjectChatRoute
+                  user={user}
+                  gigs={gigs}
+                  proposals={proposals}
+                  projects={projects}
+                />
+              )
+            }
+          />
 
-        <Route
-          path="*"
-          element={<NotFound />}
-        />
-        
-{/* 404 PAGE - KEEP THIS LAST */}
-<Route path="*" element={<NotFound />} />
-      </Routes>
+          <Route
+            path="/project-chat"
+            element={
+              <Navigate to="/projects" replace />
+            }
+          />
+
+          <Route
+            path="/admin"
+            element={<AdminRoute />}
+          />
+
+          <Route
+            path="*"
+            element={<NotFound />}
+          />
+        </Routes>
+      </Suspense>
+
+      {user && !isAdminRoute && (
+        <Suspense fallback={null}>
+          <SupportChat />
+        </Suspense>
+      )}
     </>
   );
 }
@@ -369,20 +433,19 @@ function ProjectChatRoute({
   user,
   gigs,
   proposals,
-  projects,
+  projects
 }) {
   const { projectId } = useParams();
   const navigate = useNavigate();
 
-  const project = projects.find((item) =>
-    sameId(item.id, projectId)
+  const project = projects.find(
+    (item) => sameId(item.id, projectId)
   );
 
   if (!project) {
     return (
       <main style={{ padding: "50px 6%" }}>
         <h2>Project not found</h2>
-
         <button
           type="button"
           onClick={() => navigate("/projects")}
@@ -409,7 +472,7 @@ function ProjectChatRoute({
       clientEmail:
         project.clientEmail ||
         project.client?.email ||
-        "",
+        ""
     };
 
   const proposal =
@@ -419,9 +482,10 @@ function ProjectChatRoute({
           item.id,
           project.proposalId ?? project.proposal?.id
         ) ||
-        (sameId(item.gigId, gig.id) &&
-          String(item.status || "").toLowerCase() ===
-            "accepted")
+        (
+          sameId(item.gigId, gig.id) &&
+          String(item.status || "").toLowerCase() === "accepted"
+        )
     ) ||
     project.proposal || {
       id: project.proposalId || project.id,
@@ -430,7 +494,7 @@ function ProjectChatRoute({
         project.freelancerEmail ||
         project.freelancer?.email ||
         "",
-      status: "accepted",
+      status: "accepted"
     };
 
   return (
