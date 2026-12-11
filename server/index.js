@@ -79,25 +79,26 @@ function checkAdminOrigin(req, res, next) {
 function setAdminCookie(res, token) {
   res.cookie(ADMIN_COOKIE, token, {
     httpOnly: true, secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax', path: '/', maxAge: ADMIN_SESSION_DURATION
+    sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax', path: '/', maxAge: ADMIN_SESSION_DURATION
   });
 }
 function clearAdminCookie(res) {
   res.clearCookie(ADMIN_COOKIE, {
     httpOnly: true, secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax', path: '/'
+    sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax', path: '/'
   });
 }
 function setUserCookie(res, token) {
   res.cookie(USER_COOKIE, token, {
     httpOnly: true, secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax', path: '/', maxAge: USER_SESSION_DURATION
+    sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax', path: '/', maxAge: USER_SESSION_DURATION
   });
 }
 function clearUserCookie(res) {
   res.clearCookie(USER_COOKIE, {
     httpOnly: true, secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax', path: '/'
+   sameSite: process.env.NODE_ENV === 'production' ? 'none' : 'lax', path: '/'
+
   });
 }
 
