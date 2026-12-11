@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
+//import { useLocation } from "react-router-dom";
 import { useGigNova } from "./context/GigNovaContext";
 import { useTheme } from "./context/ThemeContext";
 import "./Navbar.css";
@@ -58,6 +59,8 @@ export default function Navbar({
 
   // Theme Context API
   const { theme, toggleTheme } = useTheme();
+
+  const routerNavigate = useNavigate();
 
   useEffect(() => {
     setMenuOpen(false);
@@ -218,6 +221,20 @@ export default function Navbar({
           >
             Home
           </button>
+
+        <button
+  type="button"
+  onClick={() => {
+    setMenuOpen(false);
+    setOpenGroup(null);
+    routerNavigate("/admin");
+  }}
+>
+  🛡️ Admin Panel
+</button>
+
+
+
 
           {GROUPS.map(renderGroup)}
 
